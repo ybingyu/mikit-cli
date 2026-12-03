@@ -23,7 +23,7 @@ test("build exposes optional font subsetting flags", () => {
   assert.doesNotMatch(result.stdout, /--font-page <page>[\s\S]*?default: \"font\.html\"/);
   assert.match(
     result.stdout,
-    /--font-manifest <directory>[\s\S]*?\(default: "font"\)/,
+    /--font-manifest <directory>[\s\S]*?\(default: <output>\/font\/txt\)/,
   );
 });
 
@@ -37,7 +37,7 @@ test("font command exposes standalone subsetting options", () => {
   assert.doesNotMatch(result.stdout, /--font-page <page>[\s\S]*?default: \"font\.html\"/);
   assert.match(
     result.stdout,
-    /--font-manifest <directory>[\s\S]*?\(default: "font"\)/,
+    /--font-manifest <directory>[\s\S]*?\(default: <output>\/font\/txt\)/,
   );
 });
 
@@ -100,7 +100,7 @@ test('font CLI publishes a Markdown report and announces its full path after suc
   fs.writeFileSync(path.join(root, 'dist', 'site.css'), '@font-face{font-family:Title;src:url(font/title.ttf)}.title{font-family:Title}');
   const result = spawnSync(process.execPath, [cliPath, 'font'], { cwd: root, encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
-  const report = path.join(root, 'font', 'font-report.md');
+  const report = path.join(root, 'dist', 'font', 'txt', 'font-report.md');
   assert.match(result.stdout, /^\[mikit font\] 请查看字体报告：/m);
   assert.ok(result.stdout.includes(report));
   assert.match(fs.readFileSync(report, 'utf8'), /字体文件验证通过/);
@@ -137,12 +137,12 @@ test('font CLI rebuilds repeated subsets from original TTF including previously 
   assert.equal(second.status, 0, second.stderr);
   assert.doesNotMatch(second.stderr, /源字体缺少/);
   assert.deepEqual(fs.readdirSync(path.join(outputDir, 'font', 'nested')).sort(), ['title.woff2', 'unused.woff2']);
-  const report = fs.readFileSync(path.join(root, 'font', 'font-report.md'), 'utf8');
+  const report = fs.readFileSync(path.join(outputDir, 'font', 'txt', 'font-report.md'), 'utf8');
   assert.match(report, /字体文件验证通过/);
   assert.match(report, /\| Title \| 3 \|/);
   assert.match(report, /\| Unused \| 3 \|/);
   assert.doesNotMatch(report, /减少比例|原同格式体积|无法比较/);
-  assert.equal(fs.readFileSync(path.join(root, 'font', 'nested', 'title.txt'), 'utf8'), 'ABC');
+  assert.equal(fs.readFileSync(path.join(outputDir, 'font', 'txt', 'nested', 'title.txt'), 'utf8'), 'ABC');
   for (const name of ['title', 'unused']) {
     assert.deepEqual(fs.readFileSync(path.join(sourceDir, name + '.ttf')), originalBytes);
   }
@@ -188,12 +188,12 @@ test('font CLI validates distinct real subsets for same-family weights and clean
   const result = spawnSync(process.execPath, [cliPath, 'font'], { cwd: root, encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
   for (const [name, characters] of Object.entries({ regular: 'AB', bold: 'CD', italic: 'EF' })) {
-    assert.equal(fs.readFileSync(path.join(root, 'font', name + '.txt'), 'utf8'), characters);
+    assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', name + '.txt'), 'utf8'), characters);
     for (const extension of ['ttf', 'woff', 'woff2']) assert.ok(fs.statSync(path.join(root, 'dist/font', name + '.' + extension)).size > 0);
   }
-  assert.equal(fs.existsSync(path.join(root, 'font/unused.txt')), false);
-  assert.equal(fs.readdirSync(path.join(root, 'dist/font')).length, 9);
-  assert.match(fs.readFileSync(path.join(root, 'font/font-report.md'), 'utf8'), /字体文件验证通过/);
+  assert.equal(fs.existsSync(path.join(root, 'dist/font/txt/unused.txt')), false);
+  assert.equal(fs.readdirSync(path.join(root, 'dist/font')).length, 10);
+  assert.match(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'font-report.md'), 'utf8'), /字体文件验证通过/);
   for (const [name, source] of Object.entries(sources)) assert.deepEqual(
     fs.readFileSync(path.join(root, 'wwwroot/font', name + '.ttf')), fs.readFileSync(path.join('C:/Windows/Fonts', source)));
 });
@@ -221,8 +221,8 @@ test('font CLI reads generated supplements from package.json and preserves manua
     assert.match(result.stdout, /\[mikit font\] 请查看字体报告：/);
     assert.doesNotMatch(result.stderr, /源字体缺少/);
     assert.equal(fs.readFileSync(path.join(root, 'package.json'), 'utf8'), config);
-    assert.match(fs.readFileSync(path.join(root, 'font', 'font-report.md'), 'utf8'), /字体文件验证通过/);
-    return fs.readFileSync(path.join(root, 'font', 'title.txt'), 'utf8');
+    assert.match(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'font-report.md'), 'utf8'), /字体文件验证通过/);
+    return fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'title.txt'), 'utf8');
   };
   assert.equal(run('abc'), 'XaUbc');
   assert.equal(run('1723'), 'XaU1723');
@@ -233,7 +233,7 @@ test('font CLI reads generated supplements from package.json and preserves manua
   assert.equal(failed.status, 1);
   assert.match(failed.stderr, /^\[mikit font\].*generatedFamilyExtraText/m);
   assert.doesNotMatch(failed.stderr, /\n\s+at /);
-  assert.equal(fs.readFileSync(path.join(root, 'font', 'title.txt'), 'utf8'), 'XaU');
+  assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'title.txt'), 'utf8'), 'XaU');
 });
 
 
@@ -248,11 +248,12 @@ test('font CLI reports dynamic risks even when every font has zero collected cha
   fs.writeFileSync(path.join(root, 'dist', 'site.css'), '@font-face{font-family:Title;src:url(font/title.ttf)}.title{font-family:Title}');
   const result = spawnSync(process.execPath, [cliPath, 'font'], { cwd: root, encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
-  const report = path.join(root, 'font', 'font-report.md');
+  const report = path.join(root, 'dist', 'font', 'txt', 'font-report.md');
   assert.match(result.stdout, /0 个已压缩，1 个已跳过/);
   assert.match(result.stdout, /1 项动态文字风险/);
   assert.ok(result.stdout.includes(report));
   assert.doesNotMatch(result.stdout + result.stderr, /apiText/);
   assert.match(fs.readFileSync(report, 'utf8'), /动态文字风险[\s\S]*apiText/);
-  assert.deepEqual(fs.readdirSync(path.join(root, 'dist', 'font')), []);
+  assert.deepEqual(fs.readdirSync(path.join(root, 'dist', 'font')), ['txt']);
+  assert.deepEqual(fs.readdirSync(path.join(root, 'dist', 'font', 'txt')), ['font-report.md']);
 });

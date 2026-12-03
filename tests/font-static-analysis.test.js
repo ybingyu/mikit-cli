@@ -135,7 +135,7 @@ function subset(root, config) {
     fs.writeFileSync(args.find(a=>a.startsWith('--output-file=')).slice(14),'subset');return {status:0};
   }});
 }
-function manifest(root,name){return fs.readFileSync(path.join(root,'font',name+'.txt'),'utf8');}
+function manifest(root,name){return fs.readFileSync(path.join(root,'dist','font','txt',name+'.txt'),'utf8');}
 
 test('isolates linked scripts and CSS for each page', t=>{
   const root=fixture(t,{
@@ -289,7 +289,7 @@ test('CSS url imports and inline cascade remain scoped to their page',t=>{
 test('complete documents do not inherit unrelated unlinked stylesheets',t=>{
   const root=fixture(t,{'dist/index.html':'<!doctype html><html><body><b class="a">未引用</b></body></html>'});
   const result=subset(root);assert.equal(result.processed.length,0);
-  assert.equal(fs.existsSync(path.join(root,'font/a.txt')),false);
+  assert.equal(fs.existsSync(path.join(root,'dist/font/txt/a.txt')),false);
 });
 
 test('dynamic CSS variables warn instead of silently guessing a font',()=>{
@@ -324,7 +324,7 @@ for (const [name,script] of [
 test('repeated linked styles keep document cascade order',t=>{
   const root=fixture(t,{'dist/index.html':'<link rel="stylesheet" href="a.css"><link rel="stylesheet" href="b.css"><link rel="stylesheet" href="a.css"><b class="text">甲</b>',
     'dist/a.css':'@import "base.css";.text{font-family:A}','dist/b.css':'.text{font-family:B}'});
-  subset(root);chars(manifest(root,'a'),'甲');assert.equal(fs.existsSync(path.join(root,'font/b.txt')),false);
+  subset(root);chars(manifest(root,'a'),'甲');assert.equal(fs.existsSync(path.join(root,'dist/font/txt/b.txt')),false);
 });
 
 test('inline style imports use the page as dependency base',t=>{

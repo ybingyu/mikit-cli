@@ -165,7 +165,7 @@ test('extracts normal and hidden text while excluding non-content elements', () 
     NodeFilter: Object.getOwnPropertyDescriptor(globalThis, 'NodeFilter'),
     getComputedStyle: Object.getOwnPropertyDescriptor(globalThis, 'getComputedStyle'),
   };
-  const body = {};
+  const body = { closest: () => null, attributes: [] };
   const normalParent = {
     fontFamily: '"Display", Arial',
     closest: () => null,
@@ -197,6 +197,7 @@ test('extracts normal and hidden text while excluding non-content elements', () 
     globalThis.NodeFilter = { SHOW_TEXT: 4 };
     globalThis.document = {
       body,
+      querySelectorAll: () => [],
       fonts: [{ family: 'Display', weight: '500', style: 'italic' }],
       createTreeWalker(root, whatToShow) {
         walkerArguments.push({ root, whatToShow });
@@ -743,4 +744,47 @@ test('runtime fallback considers only faces available in the current page', asyn
   }, { chromium: harness.chromium });
   assert.equal(result['\u0000face:regular'], '退');
   assert.equal(result['\u0000face:bold'], '');
+});
+
+
+test('runtime collects pseudo content on empty hosts with its own computed face', () => {
+  const descriptors = Object.fromEntries(['document', 'NodeFilter', 'getComputedStyle']
+    .map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  const body = { closest: () => null, attributes: [] };
+  const empty = { closest: () => null, attributes: [{ name: 'data-label', value: '标题' }] };
+  const excluded = { closest: () => ({ tagName: 'SCRIPT' }) };
+  try {
+    globalThis.NodeFilter = { SHOW_TEXT: 4 };
+    globalThis.document = {
+      body, querySelectorAll: () => [empty, excluded],
+      createTreeWalker: () => ({ nextNode: () => null }),
+    };
+    globalThis.getComputedStyle = (element, pseudo) => ({
+      content: element === empty ? (pseudo === '::before' ? '"\\b7 "' : 'attr(data-label) "★"') : 'none',
+      fontFamily: 'Display', fontWeight: pseudo === '::before' ? '700' : '400', fontStyle: 'normal',
+    });
+    const records = extractTextRecords();
+    assert.equal(records.length, 2);
+    assert.deepEqual(records.map((record) => record.fontWeight), ['700', '400']);
+    assert.ok(records.every((record) => record.generatedContent));
+  } finally {
+    for (const [name, descriptor] of Object.entries(descriptors)) restoreGlobal(name, descriptor);
+  }
+});
+
+test('runtime decodes generated content before both family and face routing', async () => {
+  const harness = createBrowserHarness({ recordsByUrl: { [PAGE_ONE]: [
+    { text: '"\\b7 " "\\1f600 "', generatedContent: true, attributes: {}, fontFamily: 'Display', fontWeight: '700', fontStyle: 'normal' },
+    { text: 'attr(DATA-LABEL)', generatedContent: true, attributes: { 'data-label': '标题' }, fontFamily: 'Display', fontWeight: '400', fontStyle: 'normal' },
+    { text: 'none', generatedContent: true, attributes: {}, fontFamily: 'Display', fontWeight: '400', fontStyle: 'normal' },
+  ] } });
+  const result = await collectRuntimeFontCharacters({
+    pages: [PAGE_ONE], fontFamilies: ['Display'], wait: 0, timeout: 5000,
+    browserExecutable: 'browser',
+    fontFaces: [{ family: 'Display', key: 'bold', weight: '700', style: 'normal' },
+      { family: 'Display', key: 'normal', weight: '400', style: 'normal' }],
+  }, { chromium: harness.chromium });
+  assert.equal(result.Display, '·😀标题');
+  assert.equal(result['\u0000face:bold'], '·😀');
+  assert.equal(result['\u0000face:normal'], '标题');
 });

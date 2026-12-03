@@ -338,7 +338,7 @@ Mikit-CLI 提供多种构建方式，适用于不同场景：
 - `--png`：构建后对本次实际输出目录执行 PNG 压缩；默认使用 Imagine/pngquant 风格的 256 色量化，具体模式读取 `mikit.png`。
 - `--minfont`：构建后开启字体子集化；如果 `mikit.font.pages` 非空，会在同一次处理中自动访问动态 URL。
 - `--font-page <page>`：覆盖默认的 SHTML 自动扫描，指定相对构建输出目录的静态 HTML 页面或 glob，例如 `pages/*.html`、`**/*.html`。不传时会递归扫描 `wwwroot` 中所有非 `_` 开头的 `.shtml` 对应构建页面；它不用于填写动态 URL。
-- `--font-manifest <directory>`：指定字符清单 TXT 的输出目录（默认：`font`，相对项目根目录解析），不改变字体文件的输出位置。例如项目为 `D:\site` 时，默认目录是 `D:\site\font`，与 `wwwroot`、`dist` 同级；可传入 `font-manifests` 将清单输出到 `D:\site\font-manifests`。
+- `--font-manifest <directory>`：自定义字符清单 TXT 和报告的输出目录，相对项目根目录解析；不改变字体文件的输出位置。不传时，清单默认在 `dist/font/txt/*.txt`，报告在 `dist/font/txt/font-report.md`；使用 `--output custom-dist` 时，两者跟随到 `custom-dist/font/txt/`。例如项目为 `D:\site`，传入 `--font-manifest font-manifests` 后，清单和报告均写入 `D:\site\font-manifests`。自定义目录不能与构建输出目录、输出字体目录或原字体目录重叠。
 
 #### 构建前清理与目录保留
 
@@ -404,13 +404,17 @@ mikit font
 mikit font --output custom-dist
 ```
 
-覆盖自动扫描页面，并自定义字符清单目录：
+默认字符清单位于 `dist/font/txt/*.txt`，报告位于 `dist/font/txt/font-report.md`。上述 `--output custom-dist` 示例改用 `custom-dist/font/txt/`，字体文件仍位于相应输出目录的 `font/` 中。
+
+覆盖自动扫描页面，并自定义字符清单和报告目录：
 
 ```bash
 mikit font --font-page "**/*.html" --font-manifest "font-manifests"
 ```
 
-> `mikit font` 会处理已有构建输出。所有字体和字符清单先在临时目录生成、验证，再一同发布；失败时保留原输出。成功后不保留长期备份，原始字体仍以 `wwwroot/font` 为准。
+> `mikit font` 会处理已有构建输出。所有字体、字符清单和报告先在临时目录生成、验证，再一同发布；失败时保留原输出。成功后不保留长期备份，原始字体仍以 `wwwroot/font` 为准。
+
+默认不再创建项目根目录的 `font/`。若已有旧目录，成功处理时会清理其中工具生成的旧报告及可识别的字体 TXT，保留目录本身和无关文件。显式传入 `--font-manifest font` 时仍将字符清单和报告写入根目录 `font/`。
 
 #### 字体输入、映射和输出规则
 
@@ -431,10 +435,13 @@ mikit font --font-page "**/*.html" --font-manifest "font-manifests"
 - 静态 CSS 匹配是轻量实现，不是完整浏览器 CSS 引擎。当前支持标签、ID、class、后代选择器、子选择器、字体继承、规则顺序、选择器优先级、`!important` 和内联 `font-family`；不应依赖复杂属性选择器或兄弟选择器进行字体识别。
 - HTML 中明确写出的字面文本都会参与扫描，包括 `v-if`、`v-else-if`、`v-else`、`v-show`、隐藏面板、未打开弹窗和 `<template>` 中的各状态文字。
 - Vue 的 `{{ ... }}`、`v-text`、`v-html`、部分绑定属性及 `v-for` 会尝试从构建后页面的内联脚本和本地脚本中静态求出可见文字（包括已知条件分支），不把变量名直接当作字符。无法静态求值、脚本解析失败、接口返回或运行时计算的内容会记录为风险；可通过动态页面或按字体族手工补字覆盖。静态提取不等于完整运行时执行。
+- `::before`、`::after` 的 `content` 文字也会提取，包括没有普通文本的空元素；按伪元素实际匹配的字体族、字重和样式归类。支持 CSS 字符串、转义、文字片段拼接、`attr()`（含字符串默认值）以及可解析的 `var()` 自定义属性、别名和继承。
+- `content: attr(data-label, "默认")` 会读取宿主的 `data-label`；HTML 属性名不区分大小写。可静态求值的 Vue 属性绑定会收集已知分支，包括普通属性被移除后显示的默认文字；属性值为空字符串时不使用默认文字。继承的自定义属性中包含 `attr()` 时，读取定义该变量的元素属性。
+- 无法确定的 `content` 表达式（例如计数器）会保留其中已知文字并提示伪元素风险；不能保证未知动态文字完整。`url()` 图片和 `/` 后的无障碍替代文字不作为显示字形收集。
 - 默认 `asciiBaseline: "none"`：只保留页面确实提取到的字符和用户显式补字，不自动加入数字、ASCII 或其他保底字符。需要兼容未知数字、日期、英文状态时，可明确选择 `common` / `full`，或填写补字。
 
 - 纯缩进、换行等格式化空白不算有效字符；普通文本内部的连续空白归一为一个空格。
-- 静态页面不直接把 `script`、`style` 的源码或普通 HTML 属性值当作可见文字；只对受支持的 Vue 可见绑定求值。
+- 静态页面不直接把 `script`、`style` 的源码或普通 HTML 属性值当作可见文字；受支持的 Vue 可见绑定和伪元素 `content` 引用的属性会按上述规则求值。
 
 #### 动态页面字符配置
 
@@ -484,8 +491,9 @@ mikit font --font-page "**/*.html" --font-manifest "font-manifests"
 - Mikit 只按数组顺序访问明确列出的 URL，不猜测 query 参数值，也不会自动点击按钮切换状态；需要采集多个状态时，应逐个列出 URL。
 - URL 对应的本地服务必须提前启动，例如先运行 `mikit start --port 8080`；字体命令不会自动启动服务。
 - 每页依次执行 `domcontentloaded → waitFor（如有）→ wait`，不使用 `networkidle`。
-- 运行时读取 `document.body` 中的文本节点，并按文本父元素计算后的第一个 `font-family` 归类；隐藏 DOM 也会读取。
-- 运行时忽略 `script`、`style`、`noscript`，不读取 JavaScript 源码、HTML 属性值和 `::before`/`::after` 伪元素内容。
+- 运行时读取 `document.body` 中的文本节点，以及元素 `::before`、`::after` 计算样式中的 `content` 文字；分别按文本父元素或伪元素计算后的第一个 `font-family`、字重和样式归类。隐藏 DOM 也会读取。
+- 运行时忽略 `script`、`style`、`noscript`，不把 JavaScript 源码或任意 HTML 属性值当作文字；伪元素 `content: attr(...)` 引用的属性按生成内容规则解析。CSS 转义会解码，图片和无障碍替代文字不计入显示字形。
+- 运行时采集仅覆盖各 URL 等待完成时的 DOM 状态和可解析的伪元素文字，不会自动遍历全部交互、接口返回或未来数值；仍无法确定的文字需补充可复现的页面状态或按字体族补字。
 - `.shtml` URL 会映射到构建输出中的同路径 `.html` 作为静态补充；以 `/` 结尾的 URL 映射到 `index.html`。无法映射或本地文件不存在时会警告，动态 URL 本身仍会访问；但整个任务仍需至少找到一个静态 HTML 扫描页面。
 - 任一页面导航、HTTP 主文档状态、等待或解析失败时，任务会在删除远程字体构建副本、写入清单和替换字体文件之前终止，避免生成只覆盖部分页面状态的字体包。
 
@@ -500,7 +508,7 @@ mikit font --font-page "**/*.html" --font-manifest "font-manifests"
 
 依次使用：`browserExecutable` 明确路径、`MIKIT_BROWSER_EXECUTABLE` 环境变量、系统常见 Chrome/Edge 安装位置。`browserExecutable: ""` 表示继续自动查找。
 
-字体字符来自构建后的 HTML/CSS 及可静态确定的 Vue/JS 展示文案、显式补字和已配置页面的实际 DOM，不从未配置的动态状态猜字。成功处理有效字体后，终端会提示 Markdown 报告的完整路径。默认打开项目 `font/font-report.md`；若自定义了字符清单目录，以终端提示的路径为准。报告替代原 `font-report.json`，完整字符清单仍保存在 TXT 文件中。
+字体字符来自构建后的 HTML/CSS 及可静态确定的 Vue/JS 展示文案、显式补字和已配置页面的实际 DOM，不从未配置的动态状态猜字。成功处理有效字体后，终端会提示 Markdown 报告的完整路径。默认打开项目 `dist/font/txt/font-report.md`，完整字符清单在同目录的 `*.txt` 中。自定义构建输出目录时，两者跟随到 `<output>/font/txt/`；显式传入 `--font-manifest` 时，两者均使用指定目录，以终端提示的路径为准。报告替代原 `font-report.json`。
 
 建议按以下顺序阅读：
 
@@ -511,7 +519,7 @@ mikit font --font-page "**/*.html" --font-manifest "font-manifests"
 
 “数字覆盖待确认”仅在字体存在动态文字绑定且字符清单仍缺少部分 `0–9` 时提示。尚未采集的数字不等于源字体缺字，也不能单独证明页面已经缺字。默认 `asciiBaseline: "none"` 不会根据提示自动补数字。
 
-先确认运行时文案是否可能出现提示的数字。若需要补字，在项目 `package.json > mikit.font` 中按 CSS 字体族配置 `"familyExtraText": { "活动标题": "23" }`（示例仅补运行时需要的字符）；也可以显式配置 `"familyOptions": { "活动标题": { "asciiBaseline": "common" } }`，或为需采集的状态补充 `pages`。随后重新执行字体处理，核对报告与实际页面。报告、字符清单和字体结果一起发布；字体生成、验证或发布失败时保留上次结果。没有有效字体时不生成报告，并清理过期报告。
+先确认运行时文案是否可能出现提示的数字。若需要补字，在项目 `package.json > mikit.font` 中按 CSS 字体族配置 `"familyExtraText": { "活动标题": "23" }`（示例仅补运行时需要的字符）；也可以显式配置 `"familyOptions": { "活动标题": { "asciiBaseline": "common" } }`，或为需采集的状态补充 `pages`。随后重新执行字体处理，核对报告与实际页面。报告、字符清单和字体结果一起发布；字体生成、验证或发布失败时保留上次结果。全部字体跳过但仍有本地字体动态文字风险时，仍生成报告供核对；没有有效字体且没有此类风险时，不生成报告，并清理过期报告。
 
 ## 核心功能
 

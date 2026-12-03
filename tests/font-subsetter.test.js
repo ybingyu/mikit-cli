@@ -801,7 +801,7 @@ test("removes a stale manifest for a zero-character font", (t) => {
   assert.equal(fs.existsSync(manifestDir), true);
 });
 
-test("writes default manifests to the project font directory", (t) => {
+test("writes default manifests to the build font txt directory", (t) => {
   const fixtureRoot = fs.mkdtempSync(
     path.join(os.tmpdir(), "mikit-default-font-manifest-"),
   );
@@ -809,7 +809,7 @@ test("writes default manifests to the project font directory", (t) => {
   const outputDir = path.join(projectDir, "dist");
   const cssDir = path.join(outputDir, "css");
   const outputFontDir = path.join(outputDir, "font");
-  const manifestDir = path.join(projectDir, "font");
+  const manifestDir = path.join(outputFontDir, "txt");
   const previousDefaultDir = path.join(fixtureRoot, "font");
   const manifestPath = path.join(manifestDir, "display.txt");
   const previousDefaultPath = path.join(previousDefaultDir, "display.txt");
@@ -916,7 +916,7 @@ test('subsets a font declared in an HTML style block', (t) => {
     },
   });
   assert.deepEqual(result.processed, [path.join(dist, 'font', 'inline.ttf')]);
-  assert.equal(fs.readFileSync(path.join(root, 'font', 'inline.txt'), 'utf8'), '字体测试');
+  assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'inline.txt'), 'utf8'), '字体测试');
 });
 
 test('subsets nested referenced fonts and prunes unused nested files', (t) => {
@@ -940,7 +940,7 @@ test('subsets nested referenced fonts and prunes unused nested files', (t) => {
     },
   });
   assert.deepEqual(result.processed, [path.join(fontDir, 'regular.ttf')]);
-  assert.equal(fs.readFileSync(path.join(root, 'font', 'boat', 'regular.txt'), 'utf8'), '船政文字');
+  assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'boat', 'regular.txt'), 'utf8'), '船政文字');
   assert.equal(fs.existsSync(path.join(fontDir, 'unused.ttf')), false);
   assert.equal(fs.existsSync(path.join(fontDir, 'regular.woff2')), false);
 });
@@ -968,8 +968,8 @@ test('keeps same-named nested fonts and manifests separate', (t) => {
     },
   });
   assert.equal(result.processed.length, 2);
-  assert.equal(fs.readFileSync(path.join(root, 'font', 'a', 'common.txt'), 'utf8'), '甲');
-  assert.equal(fs.readFileSync(path.join(root, 'font', 'b', 'common.txt'), 'utf8'), '乙');
+  assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'a', 'common.txt'), 'utf8'), '甲');
+  assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'b', 'common.txt'), 'utf8'), '乙');
 });
 
 function createFormatFixture(t, cssByPath, fonts) {
@@ -1017,7 +1017,7 @@ test('finds compiled CSS under dist/scss and keeps only the referenced WOFF and 
     path.extname(args.find((arg) => arg.startsWith('--output-file=')).slice(14))),
   ['.ttf', '.woff']);
   assert.equal(fs.existsSync(path.join(fixture.dist, 'font', 'boat', 'regular.woff2')), false);
-  assert.equal(fs.readFileSync(path.join(fixture.root, 'font', 'boat', 'regular.txt'), 'utf8'), '甲乙');
+  assert.equal(fs.readFileSync(path.join(fixture.root, 'dist', 'font', 'txt', 'boat', 'regular.txt'), 'utf8'), '甲乙');
 });
 
 test('subsets a WOFF-only font from its original WOFF without generating other formats', (t) => {
@@ -1056,7 +1056,7 @@ test('tracks output formats separately for fonts found in distinct CSS directori
   assert.equal(fixture.calls.length, 2);
   assert.equal(fs.existsSync(path.join(fixture.dist, 'font', 'boat.ttf')), false);
   assert.equal(fs.existsSync(path.join(fixture.dist, 'font', 'other.woff')), false);
-  assert.equal(fs.readFileSync(path.join(fixture.root, 'font', 'other.txt'), 'utf8'), '丙丁');
+  assert.equal(fs.readFileSync(path.join(fixture.root, 'dist', 'font', 'txt', 'other.txt'), 'utf8'), '丙丁');
 });
 
 

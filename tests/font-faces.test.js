@@ -32,7 +32,7 @@ function build(root, overrides = {}) {
 }
 
 function text(root, name) {
-  const file = path.join(root, 'font', name + '.txt');
+  const file = path.join(root, 'dist', 'font', 'txt', name + '.txt');
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
 }
 
@@ -149,5 +149,36 @@ test('generated family supplements apply to all weights and styles like manual s
   assert.equal(text(root, '400-normal'), '静补123');
   for (const name of ['100-normal', '500-normal', '700-normal', '400-italic']) {
     assert.equal(text(root, name), '补123');
+  }
+});
+
+
+test('generated text on empty and v-text hosts uses each pseudo face without changing host inheritance', (t) => {
+  const root = fixture(t,
+    '<section><div class="text" style="font-weight:500"><span>正文</span></div><div class="text empty"></div><div class="text bound" v-text="\'绑定\'"></div></section>',
+    'section > .text::before{content:"\\b7 ";font-weight:700}' +
+    '.text::after{content:"★";font-style:italic}' +
+    '.text.empty::before{content:"\\1f600 "}' +
+    '.text.bound::after{content:none}');
+  const result = build(root);
+  assert.equal(text(root, '500-normal'), '正文');
+  assert.equal(text(root, '400-normal'), '绑定');
+  assert.equal(text(root, '700-normal'), '·😀');
+  assert.equal(text(root, '400-italic'), '★');
+  assert.equal(text(root, '100-normal'), '');
+  assert.equal(result.processed.length, 4);
+});
+
+
+test('pseudo-only local font generates all three formats and a zero-character face generates none', (t) => {
+  const root = fixture(t, '<div class="only"></div>',
+    '.only::before{content:"·";font-family:Shared;font-weight:700}');
+  const result = build(root);
+  assert.equal(result.processed.length, 1);
+  assert.equal(text(root, '700-normal'), '·');
+  for (const [weight, style] of [[100, 'normal'], [400, 'normal'], [500, 'normal'], [700, 'normal'], [400, 'italic']]) {
+    for (const extension of ['ttf', 'woff', 'woff2']) {
+      assert.equal(fs.existsSync(path.join(root, 'dist/font', weight + '-' + style + '.' + extension)), weight === 700);
+    }
   }
 });

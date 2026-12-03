@@ -315,7 +315,7 @@ for (const fontPage of [undefined, '**/*.html']) {
       fs.readdirSync = readdirSync;
     }
     assert.equal(result.processed.length, 1);
-    assert.equal(fs.readFileSync(path.join(root, 'font/Active.txt'), 'utf8'), '甲乙');
+    assert.equal(fs.readFileSync(path.join(root, 'dist/font/txt/Active.txt'), 'utf8'), '甲乙');
     assert.equal(fs.readFileSync(path.join(outputDir, 'font/Active.ttf'), 'utf8'), 'subset font');
     assert.equal(fs.existsSync(path.join(outputDir, 'font/old.woff2')), false);
     assert.equal(fs.readFileSync(path.join(preserved, 'Old.woff2'), 'utf8'), 'keep font');
@@ -398,7 +398,7 @@ test('preserved pages are excluded from runtime collection and nested stylesheet
   });
   assert.equal(result.processed.length, 1);
   assert.deepEqual(runtimePages, ['https://example.test/index.html']);
-  assert.equal(fs.readFileSync(path.join(root, 'font/Active.txt'), 'utf8'), '甲乙');
+  assert.equal(fs.readFileSync(path.join(root, 'dist/font/txt/Active.txt'), 'utf8'), '甲乙');
   assert.equal(result.risks.some(risk => risk.includes('protected')), false);
 });
 

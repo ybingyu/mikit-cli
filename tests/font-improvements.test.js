@@ -23,6 +23,90 @@ function fixture(t) {
   return root;
 }
 
+
+function fakeSubset(_command, args) {
+  fs.writeFileSync(args.find(arg => arg.startsWith('--output-file=')).slice(14), 'subset');
+  return { status: 0 };
+}
+
+test('default TXT and report publish inside output font/txt with working links', (t) => {
+  const root = fixture(t);
+  const result = subsetFonts({ projectDir: root, commandRunner: fakeSubset });
+  const expected = ['a', 'b'].map(name => path.join(root, 'dist', 'font', 'txt', name + '.txt'));
+  assert.deepEqual(result.manifests.sort(), expected);
+  assert.equal(fs.readFileSync(expected[0], 'utf8'), '甲');
+  assert.equal(fs.readFileSync(expected[1], 'utf8'), '乙');
+  assert.equal(fs.existsSync(path.join(root, 'font', 'a.txt')), false);
+  assert.equal(result.report, path.join(root, 'dist', 'font', 'txt', 'font-report.md'));
+  const report = fs.readFileSync(result.report, 'utf8');
+  assert.match(report, /\]\(\.\/a\.txt\)/);
+  for (const match of report.matchAll(/\]\(([^)]+)\)/g)) {
+    assert.ok(fs.existsSync(path.resolve(path.dirname(result.report), decodeURIComponent(match[1]))), match[1]);
+  }
+  assert.equal(fs.existsSync(path.join(root, 'font')), false);
+});
+
+test('default TXT and report follow custom output and explicit manifest keeps its location', (t) => {
+  const root = fixture(t);
+  fs.renameSync(path.join(root, 'dist'), path.join(root, 'release'));
+  const options = { projectDir: root, outputDir: 'release', commandRunner: fakeSubset };
+  const result = subsetFonts(options);
+  assert.ok(result.manifests.every(file => path.dirname(file) === path.join(root, 'release', 'font', 'txt')));
+  assert.equal(result.report, path.join(root, 'release', 'font', 'txt', 'font-report.md'));
+  const custom = subsetFonts({ ...options, fontManifest: 'checks' });
+  assert.deepEqual(custom.manifests.sort(), ['a', 'b'].map(name => path.join(root, 'checks', name + '.txt')));
+  assert.equal(custom.report, path.join(root, 'checks', 'font-report.md'));
+  assert.match(fs.readFileSync(custom.report, 'utf8'), /\]\(\.\/a\.txt\)/);
+});
+
+test('repeated default publication removes unused TXT and migrates known legacy manifests only', (t) => {
+  const root = fixture(t);
+  fs.mkdirSync(path.join(root, 'font'));
+  fs.writeFileSync(path.join(root, 'font', 'a.txt'), 'old-a');
+  fs.writeFileSync(path.join(root, 'font', 'b.txt'), 'old-b');
+  fs.writeFileSync(path.join(root, 'font', 'notes.txt'), 'user notes');
+  const options = { projectDir: root, commandRunner: fakeSubset };
+  subsetFonts(options);
+  fs.writeFileSync(path.join(root, 'dist', 'index.html'), '<span class="a">新</span>');
+  subsetFonts(options);
+  assert.deepEqual(fs.readdirSync(path.join(root, 'dist', 'font', 'txt')).sort(), ['a.txt', 'font-report.md']);
+  assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'a.txt'), 'utf8'), '新');
+  assert.equal(fs.existsSync(path.join(root, 'font', 'a.txt')), false);
+  assert.equal(fs.existsSync(path.join(root, 'font', 'b.txt')), false);
+  assert.equal(fs.readFileSync(path.join(root, 'font', 'notes.txt'), 'utf8'), 'user notes');
+  fs.writeFileSync(path.join(root, 'dist', 'style.css'), 'body{font-family:Arial}');
+  const result = subsetFonts(options);
+  assert.deepEqual(result.manifests, []);
+  assert.equal(fs.existsSync(path.join(root, 'dist', 'font', 'txt', 'a.txt')), false);
+});
+
+test('failed report publication restores fonts, new TXT and legacy manifests together', (t) => {
+  const root = fixture(t);
+  subsetFonts({ projectDir: root, commandRunner: fakeSubset });
+  const txt = path.join(root, 'dist', 'font', 'txt', 'a.txt');
+  const legacy = path.join(root, 'font', 'a.txt');
+  fs.mkdirSync(path.dirname(legacy), { recursive: true });
+  fs.writeFileSync(legacy, 'legacy');
+  const reportPath = path.join(root, 'dist', 'font', 'txt', 'font-report.md');
+  const previousReport = fs.readFileSync(reportPath, 'utf8');
+  fs.writeFileSync(path.join(root, 'dist', 'font', 'a.ttf'), 'previous-font');
+  fs.writeFileSync(path.join(root, 'dist', 'index.html'), '<span class="a">新</span>');
+  const rename = fs.renameSync;
+  try {
+    fs.renameSync = function(from, to) {
+      if (to === path.join(root, 'font') && path.basename(from) === 'manifest') throw new Error('report publish failed');
+      return rename.call(this, from, to);
+    };
+    assert.throws(() => subsetFonts({ projectDir: root, commandRunner: fakeSubset }), /report publish failed/);
+  } finally {
+    fs.renameSync = rename;
+  }
+  assert.equal(fs.readFileSync(txt, 'utf8'), '甲');
+  assert.equal(fs.readFileSync(reportPath, 'utf8'), previousReport);
+  assert.equal(fs.readFileSync(legacy, 'utf8'), 'legacy');
+  assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'a.ttf'), 'utf8'), 'previous-font');
+});
+
 test('subsets stylesheet and inline font shorthand and publishes exact character reports', (t) => {
   const root = fixture(t);
   fs.writeFileSync(path.join(root, 'dist', 'style.css'),
@@ -37,8 +121,8 @@ test('subsets stylesheet and inline font shorthand and publishes exact character
   } });
   assert.equal(result.processed.length, 2);
   assert.equal(result.skipped.length, 0);
-  assert.equal(fs.readFileSync(path.join(root, 'font', 'a.txt'), 'utf8'), '甲');
-  assert.equal(fs.readFileSync(path.join(root, 'font', 'b.txt'), 'utf8'), '12');
+  assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'a.txt'), 'utf8'), '甲');
+  assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'b.txt'), 'utf8'), '12');
   for (const name of ['a', 'b']) {
     assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', name + '.ttf'), 'utf8'), 'subset');
   }
@@ -98,8 +182,8 @@ test('per-family extra text and baseline are independent and default none adds n
       return { status: 0 };
     },
   });
-  assert.equal(fs.readFileSync(path.join(root, 'font', 'a.txt'), 'utf8'), '甲丙');
-  assert.match(fs.readFileSync(path.join(root, 'font', 'b.txt'), 'utf8'), /0123456789/);
+  assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'a.txt'), 'utf8'), '甲丙');
+  assert.match(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'b.txt'), 'utf8'), /0123456789/);
   assert.equal(result.processed.length, 2);
 });
 
@@ -135,16 +219,16 @@ test('static JS source from built script adds visible text and leaves unknown bi
     console.warn = originalWarn;
   }
   assert.deepEqual(warnings, []);
-  assert.match(fs.readFileSync(path.join(root, 'font', 'a.txt'), 'utf8'), /静态文案/);
+  assert.match(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'a.txt'), 'utf8'), /静态文案/);
   assert.match(result.risks.join(','), /apiText/);
-  const report = fs.readFileSync(path.join(root, 'font', 'font-report.md'), 'utf8');
+  const report = fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'font-report.md'), 'utf8');
   assert.match(fontDetails(report, 'A'), /\| 是 \|$/);
   assert.ok(report.includes('| A | 0123456789 |'));
   assert.match(report, /familyExtraText/);
   assert.match(report, /动态文字风险[\s\S]*apiText/);
   assert.ok(report.includes('| index.html | div.a | A | apiText |'));
   assert.equal(report.includes(root), false);
-  assert.equal(/[0-9]/.test(fs.readFileSync(path.join(root, 'font', 'a.txt'), 'utf8')), false);
+  assert.equal(/[0-9]/.test(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'a.txt'), 'utf8')), false);
 });
 
 
@@ -157,7 +241,7 @@ test('writes an auditable per-font report and character source counts', (t) => {
       return { status: 0 };
     },
   });
-  const report = fs.readFileSync(path.join(root, 'font', 'font-report.md'), 'utf8');
+  const report = fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'font-report.md'), 'utf8');
   assert.ok(report.startsWith('# 字体精简报告\n'));
   assert.match(report, /静态页面[\s\S]*index.html/);
   assert.ok(report.includes('| A | 1 | 0 | 1 | none（全局配置） | 否 |'));
@@ -189,7 +273,7 @@ test('real font subset passes FontTools verification and records missing glyphs'
   fs.writeFileSync(path.join(root, 'dist', 'style.css'), '@font-face{font-family:A;src:url(font/a.ttf)} .a{font-family:A}');
   const result = subsetFonts({ projectDir: root });
   assert.equal(result.verification.length, 1);
-  const report = fs.readFileSync(path.join(root, 'font', 'font-report.md'), 'utf8');
+  const report = fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'font-report.md'), 'utf8');
   assert.match(report, /A：[\s\S]*请求 3 个字符/);
   assert.match(report, /☃（U\+2603）/);
   assert.match(report, /源字体支持 2 个/);
@@ -269,8 +353,8 @@ test('collects navigation HTML from a local script into the font manifest and re
     return { status: 0 };
   } });
   const expected = new Set('官网充值积分兑好礼提取京东E卡步骤收起导航');
-  assert.deepEqual(new Set(fs.readFileSync(path.join(root, 'font', 'a.txt'), 'utf8')), expected);
-  assert.equal(fs.readFileSync(path.join(root, 'font', 'b.txt'), 'utf8'), '乙');
+  assert.deepEqual(new Set(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'a.txt'), 'utf8')), expected);
+  assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'b.txt'), 'utf8'), '乙');
   const report = fs.readFileSync(result.report, 'utf8');
   assert.ok(report.includes('| A | ' + expected.size + ' | 0 | 0 | none（全局配置） | 是 |'));
   assert.match(fontDetails(report, 'A'), /\| 是 \|$/);
@@ -284,7 +368,7 @@ test('reports uncollected digits for a dynamic font family without adding a base
     fs.writeFileSync(args.find((arg) => arg.startsWith('--output-file=')).slice(14), 'subset');
     return { status: 0 };
   } });
-  const report = fs.readFileSync(path.join(root, 'font', 'font-report.md'), 'utf8');
+  const report = fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'font-report.md'), 'utf8');
   assert.match(fontDetails(report, 'A'), /\| 是 \|$/);
   assert.ok(report.includes('| A | 03456789 |'));
   const examples = [...report.matchAll(/```json\n([\s\S]*?)\n```/g)]
@@ -294,9 +378,9 @@ test('reports uncollected digits for a dynamic font family without adding a base
   assert.deepEqual(extra.mikit.font.familyExtraText, { A: '03456789' });
   assert.match(fontDetails(report, 'B'), /\| 否 \|$/);
   assert.ok(!report.includes('| B | 0123456789 |'));
-  assert.equal(fs.readFileSync(path.join(root, 'font', 'b.txt'), 'utf8'), '乙');
-  assert.deepEqual(new Set(fs.readFileSync(path.join(root, 'font', 'a.txt'), 'utf8')), new Set('甲12'));
-  assert.equal(fs.readFileSync(path.join(root, 'font', 'b.txt'), 'utf8'), '乙');
+  assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'b.txt'), 'utf8'), '乙');
+  assert.deepEqual(new Set(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'a.txt'), 'utf8')), new Set('甲12'));
+  assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'b.txt'), 'utf8'), '乙');
 });
 
 test('explicit common baseline clears the missing-digit suggestion', (t) => {
@@ -309,12 +393,12 @@ test('explicit common baseline clears the missing-digit suggestion', (t) => {
     fs.writeFileSync(args.find((arg) => arg.startsWith('--output-file=')).slice(14), 'subset');
     return { status: 0 };
   } });
-  const report = fs.readFileSync(path.join(root, 'font', 'font-report.md'), 'utf8');
+  const report = fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'font-report.md'), 'utf8');
   assert.match(fontDetails(report, 'A'), /\| 是 \|$/);
   assert.doesNotMatch(report, /尚未采集的数字：无/);
   assert.match(fontDetails(report, 'A'), /common（字体族配置）/);
   assert.doesNotMatch(report, /### 数字覆盖待确认/);
-  for (const digit of '0123456789') assert.ok(fs.readFileSync(path.join(root, 'font', 'a.txt'), 'utf8').includes(digit));
+  for (const digit of '0123456789') assert.ok(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'a.txt'), 'utf8').includes(digit));
 });
 
 test('points users to the published font report only when one exists', (t) => {
@@ -331,7 +415,7 @@ test('points users to the published font report only when one exists', (t) => {
   } finally {
     console.log = originalLog;
   }
-  const reportPath = path.join(root, 'font', 'font-report.md');
+  const reportPath = path.join(root, 'dist', 'font', 'txt', 'font-report.md');
   assert.equal(result.report, reportPath);
   assert.equal(fs.existsSync(reportPath), true);
   assert.equal(messages.filter((message) => message.includes('请查看字体报告')).length, 1);
@@ -363,7 +447,8 @@ test('successful Markdown publication replaces stale JSON and preserves unrelate
     fs.writeFileSync(args.find((arg) => arg.startsWith('--output-file=')).slice(14), 'subset');
     return { status: 0 };
   } });
-  assert.equal(result.report, path.join(manifest, 'font-report.md'));
+  assert.equal(result.report, path.join(root, 'dist', 'font', 'txt', 'font-report.md'));
+  assert.equal(fs.existsSync(path.join(manifest, 'font-report.md')), false);
   assert.match(fs.readFileSync(result.report, 'utf8'), /^# 字体精简报告/);
   assert.equal(fs.existsSync(path.join(manifest, 'font-report.json')), false);
   assert.equal(fs.readFileSync(path.join(manifest, 'notes.txt'), 'utf8'), 'keep');
@@ -374,7 +459,11 @@ for (const failure of ['subset', 'verification', 'publication']) {
     const root = fixture(t);
     const manifest = path.join(root, 'font');
     fs.mkdirSync(manifest);
-    for (const extension of ['json', 'md']) fs.writeFileSync(path.join(manifest, `font-report.${extension}`), `old-${extension}`);
+    const textDir = path.join(root, 'dist', 'font', 'txt');
+    fs.mkdirSync(textDir, { recursive: true });
+    for (const directory of [manifest, textDir]) {
+      for (const extension of ['json', 'md']) fs.writeFileSync(path.join(directory, `font-report.${extension}`), `old-${extension}`);
+    }
     const rename = fs.renameSync;
     if (failure === 'publication') {
       fs.renameSync = function (source, target) {
@@ -396,7 +485,9 @@ for (const failure of ['subset', 'verification', 'publication']) {
     } finally {
       fs.renameSync = rename;
     }
-    for (const extension of ['json', 'md']) assert.equal(fs.readFileSync(path.join(manifest, `font-report.${extension}`), 'utf8'), `old-${extension}`);
+    for (const directory of [manifest, textDir]) {
+      for (const extension of ['json', 'md']) assert.equal(fs.readFileSync(path.join(directory, `font-report.${extension}`), 'utf8'), `old-${extension}`);
+    }
     assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'a.ttf'), 'utf8'), 'original-a');
   });
 }
@@ -406,12 +497,18 @@ for (const noFonts of ['no-local-font', 'no-characters']) {
     const root = fixture(t);
     const manifest = path.join(root, 'font');
     fs.mkdirSync(manifest);
-    for (const extension of ['json', 'md']) fs.writeFileSync(path.join(manifest, `font-report.${extension}`), 'stale');
+    const textDir = path.join(root, 'dist', 'font', 'txt');
+    fs.mkdirSync(textDir, { recursive: true });
+    for (const directory of [manifest, textDir]) {
+      for (const extension of ['json', 'md']) fs.writeFileSync(path.join(directory, `font-report.${extension}`), 'stale');
+    }
     if (noFonts === 'no-local-font') fs.writeFileSync(path.join(root, 'dist', 'style.css'), '.a{font-family:Arial}');
     else fs.writeFileSync(path.join(root, 'dist', 'index.html'), '<div></div>');
     const result = subsetFonts({ projectDir: root, commandRunner() { throw new Error('no font should be processed'); } });
     assert.equal(result.report, null);
-    for (const extension of ['json', 'md']) assert.equal(fs.existsSync(path.join(manifest, `font-report.${extension}`)), false);
+    for (const directory of [manifest, textDir]) {
+      for (const extension of ['json', 'md']) assert.equal(fs.existsSync(path.join(directory, `font-report.${extension}`)), false);
+    }
   });
 }
 
@@ -487,7 +584,7 @@ test('report locates unresolved bindings and digit candidates at distinct templa
   assert.equal(digits.split(' &gt; b | n |').length - 1, 1, 'loop instances share a source location');
   assert.doesNotMatch(digits, /apiText|class="b"/);
   assert.doesNotMatch(report, /mikit-font-safe-|#root/);
-  assert.deepEqual(new Set(fs.readFileSync(path.join(root, 'font', 'a.txt'), 'utf8')), new Set('甲12'));
+  assert.deepEqual(new Set(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'a.txt'), 'utf8')), new Set('甲12'));
 });
 
 test('dynamic injected markup and inherited loop text retain the originating binding location', () => {
@@ -571,7 +668,7 @@ test('generated supplements can be replaced and removed without deleting manual 
       return { status: 0 };
     },
   });
-  const text = (name) => fs.readFileSync(path.join(root, 'font', name + '.txt'), 'utf8');
+  const text = (name) => fs.readFileSync(path.join(root, 'dist', 'font', 'txt', name + '.txt'), 'utf8');
   const first = run({ A: 'abc😀', B: '乙Z' });
   assert.equal(text('a'), '甲全保a😀bc');
   assert.equal(text('b'), '乙全Z');
@@ -783,14 +880,15 @@ test('all skipped fonts still publish unresolved dynamic text risks and announce
   }
   assert.equal(result.processed.length, 0);
   assert.equal(result.skipped.length, 2);
-  assert.equal(result.report, path.join(manifestDir, 'font-report.md'));
+  assert.equal(result.report, path.join(root, 'dist', 'font', 'txt', 'font-report.md'));
   const report = fs.readFileSync(result.report, 'utf8');
   assert.match(report, /动态文字风险[\s\S]*apiText/);
   assert.match(report, /index.html.*span.a.*apiText/);
   assert.ok(messages.some(message => message.includes('请查看字体报告') && message.includes(result.report)));
   assert.match(messages.join('\n'), /1 项动态文字风险/);
   assert.doesNotMatch(messages.join('\n'), /apiText/);
-  assert.deepEqual(fs.readdirSync(path.join(root, 'dist', 'font')), []);
+  assert.deepEqual(fs.readdirSync(path.join(root, 'dist', 'font')), ['txt']);
+  assert.deepEqual(fs.readdirSync(path.join(root, 'dist', 'font', 'txt')), ['font-report.md']);
   assert.equal(fs.existsSync(path.join(manifestDir, 'font-report.json')), false);
 });
 
@@ -815,4 +913,61 @@ test('risk summaries omit system-only risks when all fonts are skipped', (t) => 
   } finally {
     console.log = originalLog;
   }
+});
+
+
+test('query-driven pseudo content reports the local font instead of the system host font', (t) => {
+  const root = fixture(t);
+  fs.writeFileSync(path.join(root, 'dist', 'index.html'),
+    '<link rel="stylesheet" href="style.css"><span class="label" :data-label="label"></span>' +
+    '<script>const params=new URLSearchParams(location.search);' +
+    'const label=params.get("booked")==="1" ? "已预约" : "立即预约";</script>');
+  fs.appendFileSync(path.join(root, 'dist', 'style.css'),
+    '.label{font-family:Arial}.label::before{font-family:A;content:attr(DATA-LABEL)}');
+  const result = subsetFonts({ projectDir: root, commandRunner(_command, args) {
+    fs.writeFileSync(args.find(arg => arg.startsWith('--output-file=')).slice(14), 'subset');
+    return { status: 0 };
+  } });
+  assert.deepEqual(new Set(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'a.txt'), 'utf8')), new Set('已预约立即'));
+  const markdown = fs.readFileSync(result.report, 'utf8');
+  const section = markdown.split('## 页面状态参数')[1].split('## 采集详情')[0];
+  assert.match(section, /booked.*可能影响本地字体.*A/);
+  assert.match(section, /::before/);
+  assert.doesNotMatch(section, /系统字体.*无需补充字体采集/);
+});
+
+
+for (const ancestor of [false, true]) {
+  test('display-only query binding reports the local pseudo font' + (ancestor ? ' through ancestor' : ''), (t) => {
+    const root = fixture(t);
+    const element = '<span class="label"' + (ancestor ? '' : ' v-show="shown"') + '></span>';
+    fs.writeFileSync(path.join(root, 'dist', 'index.html'),
+      '<link rel="stylesheet" href="style.css">' + (ancestor ? '<div v-if="shown">' + element + '</div>' : element) +
+      '<script>const params=new URLSearchParams(location.search);const shown=params.get("booked")==="1";</script>');
+    fs.appendFileSync(path.join(root, 'dist', 'style.css'),
+      'div,.label{font-family:Arial}.label::before{font-family:A;content:"预约"}');
+    const result = subsetFonts({ projectDir: root, commandRunner(_command, args) {
+      fs.writeFileSync(args.find(arg => arg.startsWith('--output-file=')).slice(14), 'subset');
+      return { status: 0 };
+    } });
+    assert.deepEqual(new Set(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'a.txt'), 'utf8')), new Set('预约'));
+    const section = fs.readFileSync(result.report, 'utf8').split('## 页面状态参数')[1].split('## 采集详情')[0];
+    assert.match(section, /booked.*可能影响本地字体.*A/);
+    assert.match(section, /::before/);
+    assert.doesNotMatch(section, /系统字体.*无需补充字体采集/);
+  });
+}
+
+test('removed bound attr fallbacks reach the subset character manifest', (t) => {
+  const root = fixture(t);
+  fs.writeFileSync(path.join(root, 'dist', 'index.html'),
+    '<link rel="stylesheet" href="style.css"><span class="label" :data-label="flag ? \'标题\' : null"></span>');
+  fs.appendFileSync(path.join(root, 'dist', 'style.css'),
+    '.label{font-family:Arial}.label::after{font-family:A;content:attr(data-label,"默认")}');
+  const result = subsetFonts({ projectDir: root, commandRunner(_command, args) {
+    fs.writeFileSync(args.find(arg => arg.startsWith('--output-file=')).slice(14), 'subset');
+    return { status: 0 };
+  } });
+  assert.deepEqual(new Set(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'a.txt'), 'utf8')), new Set('标题默认'));
+  assert.ok(result.report);
 });

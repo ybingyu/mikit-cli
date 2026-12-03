@@ -63,7 +63,7 @@ program
   .option('--autoprefixer', 'Add CSS prefixes', false)
   .option('--minfont', 'Subset local fonts using built HTML and CSS', false)
   .option('--font-page <page>', 'Override automatic SHTML scan with built HTML page or glob')
-  .option('--font-manifest <directory>', 'Font manifest directory relative to project', 'font')
+  .option('--font-manifest <directory>', 'Custom TXT/report directory relative to project (default: <output>/font/txt)')
   .action((options) => {
     runWorkflowCommand('build', () => {
       const builder = require('../lib/builder');
@@ -148,7 +148,7 @@ program
   .description('Subset local fonts from built HTML and CSS')
   .option('-o, --output <output>', 'Build output directory (default: dist)', 'dist')
   .option('--font-page <page>', 'Override automatic SHTML scan with built HTML page or glob')
-  .option('--font-manifest <directory>', 'Font manifest directory relative to project', 'font')
+  .option('--font-manifest <directory>', 'Custom TXT/report directory relative to project (default: <output>/font/txt)')
   .action((options) => {
     runWorkflowCommand('font', () => {
       const { subsetFonts } = require('../lib/font-subsetter');
