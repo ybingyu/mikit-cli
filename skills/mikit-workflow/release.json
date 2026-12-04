@@ -1,0 +1,7 @@
+{
+  "name": "mikit-workflow",
+  "version": "1.0.0",
+  "repository": "https://github.com/ybingyu/mikit-cli.git",
+  "ref": "master",
+  "path": "skills/mikit-workflow"
+}

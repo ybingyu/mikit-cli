@@ -45,6 +45,7 @@ function testCreatesPackageJsonInCurrentDirectory() {
       dev: 'npm run mbuild  && npm run replace:dev',
       build: 'npm run mbuild  && npm run replace:build',
       pack: 'mikit pack',
+      'publish:assets': 'mikit publish',
       'sync:svn': 'mikit sync-svn',
       'dev:svn': 'npm run dev && npm run sync:svn',
       'build:svn': 'npm run build && npm run sync:svn'
@@ -73,6 +74,12 @@ function testCreatesPackageJsonInCurrentDirectory() {
         pageDirs: ['.', 'include'],
         assetDirs: ['js', 'css'],
         excludePages: ['*font*.shtml']
+      },
+      publish: {
+        apiUrl: '',
+        remoteDir: '',
+        cdnRoot: '',
+        targets: {}
       },
       syncSvn: {
         source: 'dist/css',

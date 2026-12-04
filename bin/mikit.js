@@ -126,6 +126,21 @@ program
     });
   });
 
+// 发布配置中的资源分组，并提交对应目录的 CDN 刷新
+program
+  .command('publish [groups...]')
+  .description('Upload configured asset groups and submit CDN directory refresh')
+  .action(async (groups) => {
+    await runWorkflowCommand('publish', async () => {
+      const { publishAssets } = require('../lib/asset-publisher');
+      const summary = await publishAssets({
+        projectDir: process.cwd(), groups,
+        log: message => console.log('[mikit publish] ' + message)
+      });
+      console.log('[mikit publish] 上传已核对；CDN 刷新已提交，任务 ' + summary.cdnJobId + '，实际生效待验证。');
+    });
+  });
+
 // 同步构建后的 CSS 到 SVN 工作副本
 program
   .command('sync-svn')
@@ -218,7 +233,13 @@ program.parseAsync(process.argv).then(() => {
 
 function runWorkflowCommand(name, action) {
   try {
-    action();
+    const result = action();
+    if (result && typeof result.catch === 'function') {
+      return result.catch(error => {
+        console.error('[mikit ' + name + '] ' + error.message);
+        process.exitCode = 1;
+      });
+    }
   } catch (error) {
     console.error('[mikit ' + name + '] ' + error.message);
     process.exitCode = 1;

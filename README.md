@@ -90,31 +90,38 @@ pyftsubset --help
 - 只有 `package.json` 中 `mikit.font.pages` 非空、需要动态 URL 提取时，才需要本机安装 Chrome 或 Edge。
 - `playwright-core` 是 Mikit-CLI 的 npm 依赖，会随 Mikit-CLI 自动安装；它不是浏览器插件或 Codex 插件，也不会下载浏览器，只负责驱动本机已有的 Chrome/Edge。
 
-### 安装 Codex Skill（可选）
+### 安装或更新 AI Skill（可选）
 
-`skills/mikit-workflow` 为 Codex 提供自然语言编排层，实际启动、构建、字体裁剪、PNG 压缩、CSS 替换、打包和 SVN 同步仍由 Mikit-CLI 执行。安装 Skill 不能替代上面的 CLI 安装。
+`skills/mikit-workflow` 随 Mikit-CLI 的 npm 包提供，为支持 `SKILL.md` 工作流的 AI 工具提供操作指引。实际启动、构建、字体处理、资源发布等仍由 CLI 执行；安装 Skill 不能替代安装 CLI。不同工具的 Skill 目录和加载方式不同，按所用工具的规则安装，不限于 Codex。
 
-在 Mikit-CLI 源码仓库根目录首次安装：
+可以直接交给 AI：
 
-```powershell
-$codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME ".codex" }
-$skillDest = Join-Path $codexHome "skills\mikit-workflow"
-if (Test-Path -LiteralPath $skillDest) {
-  throw "Skill 已存在，请先确认现有版本：$skillDest"
-}
-New-Item -ItemType Directory -Force -Path (Split-Path -Parent $skillDest) | Out-Null
-Copy-Item -LiteralPath ".\skills\mikit-workflow" -Destination $skillDest -Recurse
+```text
+请从 npm 的 mikit-cli 包中获取完整的 skills/mikit-workflow 目录，安装到当前 AI 工具支持的 Skill 目录，并确认可以加载。已安装时检查并更新，保留我自行修改的内容；缺少安装位置或权限时先询问。
 ```
 
-安装后在下一轮 Codex 对话中可以直接描述需求，例如：
+不需要下载源码仓库。下面以 Windows 下全局 npm 安装和 Codex 的首次安装为例：
 
-- “帮我给当前项目接入 Mikit。”
-- “帮我检查并配置 `F:\NDW\mikit.alias.json`，让项目可以用同一个端口按子域名访问。”
-- “构建并压缩 CSS 和 PNG。”
-- “检查配置后把 CSS 同步到 SVN。”
-- “使用 `$mikit-workflow` 处理当前项目的字体子集化。”
+```powershell
+$npmRoot = (npm root -g).Trim()
+$skillSource = Join-Path $npmRoot "mikit-cli\skills\mikit-workflow"
+$skillHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME ".codex" }
+$skillDest = Join-Path $skillHome "skills\mikit-workflow"
+if (!(Test-Path -LiteralPath $skillSource -PathType Container)) {
+  throw "当前 npm 包未包含 Skill，请先检查 Mikit-CLI 的安装位置和版本。"
+}
+if (Test-Path -LiteralPath $skillDest) {
+  throw "Skill 已存在，请先检查版本和自定义内容再更新：$skillDest"
+}
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $skillDest) | Out-Null
+Copy-Item -LiteralPath $skillSource -Destination $skillDest -Recurse
+```
 
-Skill 会先检查项目和配置，缺少必要路径、地址或运行环境时会询问，不会自行猜测。安装或接入项目时，如果后续会用同端口子域名服务或全局作者注释，AI 应继续引导配置 `mikit.alias.json`：先查找已有配置和 `MIKIT_ALIAS_CONFIG`，再询问统一根目录、域名、端口、全局作者、是否启用 `auto` 自动扫描，以及是否需要手动 `projects` 映射。Windows 用户环境变量只是可选持久入口，设置前应先确认；项目位于 alias 文件下级目录时，优先使用向上自动发现即可。仓库同步到 GitHub 后，也可以通过 Codex 的 GitHub Skill 安装方式直接安装 `skills/mikit-workflow` 子目录。
+使用项目依赖时，以项目根目录执行 `npm root` 的结果作为 `$npmRoot`。其他 AI 工具需把目标改为其实际支持的 Skill 目录。应复制整个目录，包括 `references`，仅复制 `SKILL.md` 不完整。按工具要求重新加载或开启新对话后，可以简短描述需求，例如“初始化当前项目”“打包字体”；Codex 也可以显式使用 `$mikit-workflow`。
+
+更新 CLI 后，已复制到 AI 工具目录的 Skill **不会自动同步**。可以继续让 AI 从更新后的 npm 包中更新完整 Skill 目录，检查并保留自定义内容。
+
+Skill 会先检查项目和配置，缺少必要路径、地址或运行环境时会询问。安装或接入项目时，如需统一开发服务，应继续配置 `mikit.alias.json`：查找已有配置和 `MIKIT_ALIAS_CONFIG`，确认根目录、域名、端口、作者及 `auto` / `projects` 映射。用户环境变量是可选入口；项目位于 alias 文件下级目录时，可使用向上自动发现。
 
 ## 基本命令
 
@@ -129,6 +136,7 @@ Skill 会先检查项目和配置，缺少必要路径、地址或运行环境�
 | `mikit png` | 按 `mikit.png` 配置压缩 PNG；默认使用 Imagine 风格的 256 色量化，也可切换严格无损 |
 | `mikit replace` | 按 `mikit.replace` 配置替换构建后选中的文本文件；默认仅 CSS |
 | `mikit pack` | 按 `mikit.pack` 配置打包 SHTML 和资源 |
+| `mikit publish [groups...]` | 按分组上传已有构建资源，核对上传结果后提交 CDN 目录刷新 |
 | `mikit sync-svn` | 按 `mikit.syncSvn` 配置同步 CSS 到 SVN 工作副本 |
 
 使用 `mikit --help` 查看全部命令，使用 `mikit <command> --help` 查看命令选项。
@@ -143,12 +151,13 @@ mikit init
 
 命令只会在当前目录生成 `package.json`，不会创建项目目录、页面、CSS 或 JavaScript 模板。生成的配置包含：
 
-- 固定生成构建、PNG 压缩、替换、打包和 SVN 同步所需的 12 个 npm scripts。
-- `mikit.author` 作者配置，以及 `mikit.replace`、`mikit.pack`、`mikit.syncSvn`、`mikit.png`、`mikit.font` 基础配置。
+- 固定生成构建、PNG 压缩、替换、打包、资源发布和 SVN 同步所需的 13 个 npm scripts。
+- `mikit.author` 作者配置，以及 `mikit.replace`、`mikit.pack`、`mikit.publish`、`mikit.syncSvn`、`mikit.png`、`mikit.font` 基础配置。
 - `mikit.author` 默认是空字符串；填写后作为项目原作者。未填写时，`mikit build` 会尝试使用全局 alias 配置中的 `author` 作为作者。
 - `replace.include` 默认使用 `["**/*.css"]`；`syncSvn.files` 默认使用 `["*"]`，仍只同步 CSS。
 - `replace.rules` 默认包含一条 `disabled: false` 且限定 CSS 的资源地址替换示例，该规则会执行；请按项目修改示例地址。如果暂时不执行，可将 `disabled` 改为 `true`。
 - `syncSvn.targets` 默认是空数组，需填写一个或多个项目对应的 SVN CSS 目录后才能执行 `mikit sync-svn`。
+- `mikit.publish` 默认生成空的 `apiUrl`、`remoteDir`、`cdnRoot` 和 `targets`；填写真实发布目标后才能执行 `npm run publish:assets`，普通构建不会触发上传。
 - `mikit.png` 默认生成 `mode: "quantize"` 和 `colors: 256`；如需原有严格无损压缩，改为 `mode: "lossless"`。
 
 `init` 实际生成的字体配置是：
@@ -157,7 +166,13 @@ mikit init
 "font": {
   "pages": [],
   "wait": 1000,
-  "timeout": 15000
+  "timeout": 15000,
+  "asciiBaseline": "none",
+  "dynamicTextPolicy": "warn",
+  "globalExtraText": "",
+  "familyExtraText": {},
+  "generatedFamilyExtraText": {},
+  "familyOptions": {}
 }
 ```
 
@@ -465,6 +480,7 @@ mikit font --font-page "**/*.html" --font-manifest "font-manifests"
       "dynamicTextPolicy": "warn",
       "globalExtraText": "",
       "familyExtraText": { "活动标题": "补充文案" },
+      "generatedFamilyExtraText": {},
       "familyOptions": { "活动标题": { "asciiBaseline": "common" } }
     }
   }
@@ -480,11 +496,14 @@ mikit font --font-page "**/*.html" --font-manifest "font-manifests"
 | `browserExecutable` | `null` | Chrome/Edge 可执行文件路径；相对路径按项目根目录解析。省略或空字符串表示自动查找。 |
 | `asciiBaseline` | `"none"` | `none` 不补字；`common` 补常见数字及符号；`full` 补 ASCII 32–126。 |
 | `globalExtraText` | `""` | 明确补给所有字体族的字符。 |
-| `familyExtraText` | `{}` | 以 CSS 中的 `font-family` 为键，单独为字体族补字。 |
+| `familyExtraText` | `{}` | 用户维护的补字，以 CSS 中的 `font-family` 为键。 |
+| `generatedFamilyExtraText` | `{}` | AI Skill 维护的补字，按字体族合并去重；CLI 只读取，不会自动更新或清除配置。 |
 | `familyOptions` | `{}` | 每个字体族覆盖 `asciiBaseline`，例如 `{ "活动标题": { "asciiBaseline": "common" } }`。 |
 | `dynamicTextPolicy` | `"warn"` | 静态求值存在未知动态文案时警告并继续；`error` 则终止且不发布。 |
 
 `mikit init` 默认生成 `pages`、`wait`、`timeout` 及上述补字和动态风险策略字段；`waitFor` 和 `browserExecutable` 需要时手动添加。
+
+`familyExtraText` 保留用户配置；AI 在源码能够证明字体归属和变化数字等内容时，维护 `generatedFamilyExtraText`，并重新处理字体核对结果。两者会与采集文字合并去重。内容或字体归属不明确时，仍需补充信息；CLI 本身不会根据风险提示自动补字。旧项目是否迁移已有补字需单独检查，不能直接清空用户字段。
 
 #### 动态提取边界和失败处理
 
@@ -517,9 +536,11 @@ mikit font --font-page "**/*.html" --font-manifest "font-manifests"
 3. **字体明细**：按字体族核对字符总数、静态采集、运行时新增、配置新增、实际生效的 ASCII 策略和验证结果。点击字符清单查看完整 TXT；逐字体还会展示字符预览、实际输出格式、字体文件、同格式体积及减少比例。原同格式文件不存在时会标注“无法比较”。
 4. **扫描来源与覆盖边界**：核对静态页面和运行时页面列表。未配置 `pages` 时不会执行浏览器 DOM 采集；配置后也只覆盖本次实际采集的 DOM 状态。接口返回、用户输入、异步更新和其他交互状态仍需确认，没有告警不代表全部运行时状态都已覆盖。
 
+报告中的 **元素位置** 对应构建 HTML 的模板结构，帮助找到动态风险或数字绑定；`nth-of-type` 表示同级同标签的位置，循环实例共用模板位置，不代表某个运行时实例。**页面状态参数** 列出源码识别到的 URL 参数、取值、字体影响及是否已写入配置；仅在发现参数时出现。发现参数不代表漏字，已配置不代表已成功采集。只有参数影响所需本地字体文案时，才补充真实状态 URL；不需要为仅影响系统字体的状态额外采集。
+
 “数字覆盖待确认”仅在字体存在动态文字绑定且字符清单仍缺少部分 `0–9` 时提示。尚未采集的数字不等于源字体缺字，也不能单独证明页面已经缺字。默认 `asciiBaseline: "none"` 不会根据提示自动补数字。
 
-先确认运行时文案是否可能出现提示的数字。若需要补字，在项目 `package.json > mikit.font` 中按 CSS 字体族配置 `"familyExtraText": { "活动标题": "23" }`（示例仅补运行时需要的字符）；也可以显式配置 `"familyOptions": { "活动标题": { "asciiBaseline": "common" } }`，或为需采集的状态补充 `pages`。随后重新执行字体处理，核对报告与实际页面。报告、字符清单和字体结果一起发布；字体生成、验证或发布失败时保留上次结果。全部字体跳过但仍有本地字体动态文字风险时，仍生成报告供核对；没有有效字体且没有此类风险时，不生成报告，并清理过期报告。
+先确认运行时文案是否可能出现提示的数字。若需要补字，在项目 `package.json > mikit.font` 中按 CSS 字体族配置 `"familyExtraText": { "活动标题": "23" }`（示例仅补运行时需要的字符）；也可以显式配置 `"familyOptions": { "活动标题": { "asciiBaseline": "common" } }`，或为需采集的状态补充 `pages`。随后重新执行字体处理，核对报告与实际页面。报告、字符清单和字体结果一起写入本地输出；字体生成、验证或写入失败时保留上次结果。这不包含 `mikit publish` 的远端上传。全部字体跳过但仍有本地字体动态文字风险时，仍生成报告供核对；没有有效字体且没有此类风险时，不生成报告，并清理过期报告。
 
 ## 核心功能
 
@@ -590,12 +611,13 @@ http://test-mikit-cli.test.local:8080
 
 ## 构建后处理命令
 
-以下四个命令从当前项目的 `package.json` 顶层 `mikit` 字段读取配置：
+以下五个命令从当前项目的 `package.json` 顶层 `mikit` 字段读取配置：
 
 ```bash
 mikit png
 mikit replace
 mikit pack
+mikit publish
 mikit sync-svn
 ```
 
@@ -605,10 +627,11 @@ mikit sync-svn
 npm run png
 npm run replace
 npm run pack
+npm run publish:assets
 npm run sync:svn
 ```
 
-四个命令都会直接执行实际操作，不提供预览或 `dry-run` 模式。
+五个命令都会直接执行实际操作，不提供预览或 `dry-run` 模式。
 
 完整配置示例：
 
@@ -624,6 +647,7 @@ npm run sync:svn
     "dev": "npm run mbuild  && npm run replace:dev",
     "build": "npm run mbuild  && npm run replace:build",
     "pack": "mikit pack",
+    "publish:assets": "mikit publish",
     "sync:svn": "mikit sync-svn",
     "dev:svn": "npm run dev && npm run sync:svn",
     "build:svn": "npm run build && npm run sync:svn"
@@ -681,6 +705,12 @@ npm run sync:svn
       "assetDirs": ["js", "css"],
       "excludePages": ["*font*.shtml"]
     },
+    "publish": {
+      "apiUrl": "",
+      "remoteDir": "",
+      "cdnRoot": "",
+      "targets": {}
+    },
     "syncSvn": {
       "source": "dist/css",
       "targets": [
@@ -706,6 +736,7 @@ npm run sync:svn
       "dynamicTextPolicy": "warn",
       "globalExtraText": "",
       "familyExtraText": { "活动标题": "补充文案" },
+      "generatedFamilyExtraText": {},
       "familyOptions": { "活动标题": { "asciiBaseline": "common" } }
     }
   }
@@ -747,6 +778,58 @@ npm run sync:svn
 - 清理前会先校验所有页面目录和资源目录；配置错误时保留旧包。
 - `output` 必须是项目内的独立目录，不能是项目根目录，不能与 `source`/`dist` 重叠，也不能位于 `.git`、`.svn` 或 `node_modules` 中。
 
+
+### `mikit publish`（可选：资源上传与 CDN 刷新）
+
+此节对应包含 `publish` 命令的版本。本仓库新增实现尚未发布到 npm；升级后先执行 `mikit publish --help`，确认已安装版本支持后再使用，不能仅凭版本号或 npm 的 `latest` 标签判断。
+
+发布前先准备好要上传的构建结果；该命令不会构建、压缩或修改本地资源。它会递归上传所选目录的所有文件（包括字体目录内的字符清单和报告），覆盖远端同路径文件，核对上传结果后提交 CDN 目录刷新。请只选择实际需要上传的资源目录。
+
+在项目 `package.json` 中合并以下配置。所有地址均为不可直接使用的示例，必须向发布服务负责人确认真实 API 地址、FTP 活动目录、CDN 活动根地址和目录映射，不能从 CDN 地址推测 FTP 路径。
+
+```json
+{
+  "scripts": { "publish:assets": "mikit publish" },
+  "mikit": {
+    "publish": {
+      "apiUrl": "https://publish.example.test",
+      "remoteDir": "/nd/2026/activity",
+      "cdnRoot": "https://cdn.example.test/nd/2026/activity/",
+      "targets": {
+        "font": [{ "source": "dist/font", "dest": "font" }],
+        "images": [{ "source": "dist/img", "dest": "img" }],
+        "media": [{ "source": "dist/media", "dest": "media" }]
+      }
+    }
+  }
+}
+```
+
+- `apiUrl`：发布服务的 HTTP(S) 根地址，仅协议、主机和可选端口，不附带 API 路径、账号、查询参数或 fragment。
+- `remoteDir`：完整 FTP 活动目录，使用正斜杠，不包含 `.` / `..` 片段。
+- `cdnRoot`：完整 HTTP(S) CDN 活动根地址，必须以 `/` 结尾，不包含账号、查询参数或 fragment。
+- `targets`：分组名可自定义，每组为一项或多项 `{source, dest}` 映射；删除不需要的组，所有被选中的源目录必须存在且包含文件。`source` 是项目内相对目录，`dest` 是活动目录下非空的相对目录，使用正斜杠。
+- 不允许项目根目录、项目外路径、符号链接或 junction；扫描路径任意层级出现 `.git`、`.svn`、`node_modules`（大小写不敏感）都会拒绝整批发布，不会静默跳过。远端映射冲突也会在上传前报错。
+
+在项目根目录按需执行其中一条：
+
+```bash
+mikit publish font
+mikit publish images media
+mikit publish
+```
+
+最后一条会发布**全部已配置分组**。使用项目依赖或 npm scripts 时可执行 `npm run publish:assets -- font`；旧项目需先补充该 script。已配置并确认目标时，也可以让 AI “发布字体”或“发布图片和媒体”，缺少目标地址或目录映射时先补齐。
+
+单文件上限 100 MiB，总计上限 500 MiB / 1000 个文件，扫描条目最多 5000；压缩包必须小于 199 MB，完整上传请求小于 200 MB，刷新目录最多 20 个。超过限制会在联网前拒绝；按实际资源拆分分组后分别发布。
+
+项目根目录的 `mikit-publish.record.json` 保留最近尝试和最近一次确认成功的记录、任务 ID 与错误。命令不会自动重试：
+
+- **本地预检失败**：尚未上传，按错误修正配置或目录后重试。
+- **上传失败或结果未知**：未提交刷新；先查原上传任务及记录，避免重复上传。
+- **上传已核对、刷新未确认**：文件已上传，先查原刷新任务，不要为重试刷新而重复上传。
+- **刷新已提交**：仅表示已提交 CDN 刷新，实际生效需另行验证。
+- **外部操作后记录保存失败**：保留终端任务 ID，先查服务端结果，不要直接重新发布。锁冲突时先确认是否仍有发布进程，勿直接删除锁。
 
 ### `mikit png`
 

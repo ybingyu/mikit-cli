@@ -92,6 +92,8 @@ After a successful font operation, follow the printed full path to the Markdown 
 3. Use “字体明细” to check character-source counts, the effective ASCII policy, verification, and linked TXT character lists and font files. Compare sizes only against an existing original of the same format; otherwise the report marks them as not comparable.
 4. Check “扫描来源与覆盖边界”. Without `pages`, no browser DOM collection ran; configured pages cover only observed DOM states. Confirm API responses, user input, asynchronous updates, and uncollected interaction states separately.
 
+“元素位置” points to the built HTML template structure, not a unique runtime instance. `nth-of-type` means the same-tag sibling position; loop instances share a template location. Use it to locate dynamic risks and numeric bindings. “页面状态参数” appears when source analysis identifies URL state parameters; inspect values, local-font impact, and configured status. A detected parameter is not a missing-glyph finding, and a configured value is not proof of successful collection. Add actual state URLs only when they affect required local-font copy; system-font-only states need no additional font collection. Mikit does not enumerate parameters or click controls automatically.
+
 Then verify only the TTF, WOFF, or WOFF2 files actually referenced for each font in built CSS, including CSS under `scss/` or other output folders. For WOFF-only references, ensure the original WOFF exists before running the command. A failed operation preserves the previous fonts, character lists, and report. If all fonts are skipped but local-font dynamic-text risks remain, a report is still generated. With no effective fonts and no such risks, no new report is generated and stale reports are removed.
 
 ## PNG Problems

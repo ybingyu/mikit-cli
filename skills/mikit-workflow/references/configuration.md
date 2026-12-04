@@ -243,11 +243,13 @@ Dynamic collection is separate and supplements static results. Configure rendere
 - `asciiBaseline`: `none` by default (only observed/explicit characters); `common` adds common digits and punctuation; `full` adds ASCII 32–126.
 - `globalExtraText`: characters explicitly added to all font families.
 - `familyExtraText`: user-owned CSS `font-family` keyed strings for family-specific additions. Preserve existing values, including those configured before generated supplements were supported.
-- `generatedFamilyExtraText`: optional Skill-managed strings keyed by CSS `font-family`, defaulting to `{}`. Mikit combines these with collected text, global supplements, user supplements, and the ASCII baseline, deduplicating Unicode characters. It does not edit configuration or infer obsolete text. The Skill refreshes generated entries only with sufficient source evidence; user supplements are not migrated or deleted. Both per-family maps apply to all weights and styles of the family.
+- `generatedFamilyExtraText`: optional Skill-managed strings keyed by CSS `font-family`, defaulting to `{}`. Mikit combines these with collected text, global supplements, user supplements, and the ASCII baseline, deduplicating Unicode characters. It does not edit configuration or infer obsolete text. The Skill refreshes generated entries only with sufficient source evidence; ordinary font analysis does not migrate or delete user supplements. Explicit legacy migration follows [font configuration migration](font-config-migration.md). Both per-family maps apply to all weights and styles of the family.
 - `familyOptions`: CSS `font-family` keyed objects such as `{ "Title": { "asciiBaseline": "common" } }`.
 - `dynamicTextPolicy`: `warn` by default for unresolved text; `error` stops publication when such risks occur.
 
 Successful operations print the full path to the Markdown report, `dist/font/txt/font-report.md` by default; complete character lists are in `dist/font/txt/*.txt`. Both follow a custom output directory as `<output>/font/txt/`. An explicit `--font-manifest <directory>` overrides the directory for both TXT files and the report, resolves relative to the project root, and does not move font files. The custom directory must not overlap the build output, output font directory, or original font directory. Markdown replaces the former JSON report. By default, no project-root `font/` is created. A successful operation cleans generated old reports and identifiable font TXT files from an existing legacy root `font/`, preserving the directory and unrelated files; explicit `--font-manifest font` retains that custom location. Read “结果概览” for totals and “待处理事项” for source-font gaps, unresolved dynamic copy, digit coverage to confirm, and fonts whose validation did not run. “字体明细” lists deduplicated character-source counts, the effective ASCII policy, validation, TXT links, and per-format files, sizes, and reductions; a missing original file of the same format is marked as not comparable. “扫描来源与覆盖边界” lists scanned pages: omitting `pages` means no browser DOM collection, and configured pages cover only observed states.
+
+“元素位置” points to the built HTML template structure, not a unique runtime instance. `nth-of-type` means the same-tag sibling position; loop instances share a template location. Use it to locate dynamic risks and numeric bindings. “页面状态参数” appears when source analysis identifies URL state parameters; inspect values, local-font impact, and configured status. A detected parameter is not a missing-glyph finding, and a configured value is not proof of successful collection. Add actual state URLs only when they affect required local-font copy; system-font-only states need no additional font collection. Mikit does not enumerate parameters or click controls automatically.
 
 Uncollected digits do not establish actual missing glyphs. Default `asciiBaseline: "none"` does not auto-add digits. For authorized font work, follow [dynamic font analysis](dynamic-fonts.md): maintain per-family digits in generatedFamilyExtraText when source evidence proves a changing numeric display and its font; ask only when content, font ownership, or required URLs remain unknown. Preserve existing ASCII settings and rerun to check the report and pages. Source-font gaps require a suitable replacement or fallback font; adding text cannot create glyphs absent from the original font. Unperformed validation must not be treated as a pass. Font generation, character lists, and report publication are staged and rolled back together on failure. Successful publication removes the old JSON report; an operation with all fonts skipped still produces a report if local-font dynamic-text risks remain. With no effective fonts and no such risks, it produces no report and removes stale reports.
 
@@ -335,6 +337,41 @@ For example, with top-level `include: ["**/*.css", "**/*.shtml"]`, use a CSS rul
 - `excludePages` uses file-name wildcard patterns.
 - Source, dist, and output paths must not overlap unsafely.
 - All configured input directories are checked before `output` is reset.
+
+## Asset Publishing and CDN Refresh
+
+```json
+{
+  "mikit": {
+    "publish": {
+      "apiUrl": "https://publish-api.example.test/",
+      "remoteDir": "department/2026/activity",
+      "cdnRoot": "https://cdn.example.test/department/2026/activity/",
+      "targets": {
+        "font": [
+          { "source": "dist/font", "dest": "font" }
+        ],
+        "images": [
+          { "source": "dist/img", "dest": "img" },
+          { "source": "dist/pic", "dest": "pic" }
+        ]
+      }
+    }
+  }
+}
+```
+
+The addresses and directories above are placeholders. Replace them only with user-confirmed project values.
+
+- `apiUrl`: complete HTTP/HTTPS API origin. It cannot contain credentials, query parameters, fragments, or an extra API path.
+- `remoteDir`: FTP activity directory using forward slashes and relative path segments. Do not invent it from the CDN URL.
+- `cdnRoot`: complete HTTP/HTTPS CDN activity root ending in `/`. Each selected mapping appends its encoded `dest` directory to form a refresh URL.
+- `targets`: non-empty named groups. Running `mikit publish` selects every configured group; `mikit publish font images` selects only those groups and removes duplicate group names.
+- Each group is a non-empty array of `{ source, dest }` mappings. `source` is a project-relative existing directory inside the project; Windows absolute and drive-relative paths, the project root, protected paths, symbolic links, and junctions are rejected. `dest` is a non-empty forward-slash relative directory.
+- A group may contain several mappings. Their remote file and directory trees must not collide, including case-only or Unicode-normalization-equivalent paths.
+- A publish is limited to 100 MiB per file, 500 MiB and at most 1000 files in total, 5000 scanned entries, fewer than 200 MB for the multipart request, and at most 20 distinct refresh directories. Split work into groups when needed.
+
+`mikit init` creates an empty `publish` block and `publish:assets` script. Empty placeholders do not mean publishing is configured. Configuration alone does not authorize an upload or refresh submission. Read [Asset publishing and CDN refresh](asset-publishing.md) before executing or troubleshooting a publish.
 
 ## SVN CSS Synchronization
 
