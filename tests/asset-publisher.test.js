@@ -20,6 +20,10 @@ let scenario;
 let upload;
 let refreshed;
 
+function publishRecordPath(root) {
+  return path.join(root, 'config', 'mikit-publish.record.json');
+}
+
 function write(root, name, content) {
   const filename = path.join(root, name);
   fs.mkdirSync(path.dirname(filename), { recursive: true });
@@ -95,6 +99,12 @@ function runCli(root, args) {
   });
 }
 
+function assertSummary(summary, files) {
+  assert.equal(Object.hasOwn(summary, 'files'), false, 'records must not persist per-file lists');
+  assert.equal(summary.fileCount, files.length);
+  assert.equal(summary.totalBytes, files.reduce((total, file) => total + file.size, 0));
+}
+
 async function main() {
   const server = http.createServer(async (request, response) => {
     try {
@@ -122,6 +132,7 @@ async function main() {
       } else if (request.method === 'GET') {
         data = structuredClone(upload);
         if (scenario === 'bad-digest') data.files[0].sha256 = 'wrong';
+        if (scenario === 'bad-size') data.files[0].size++;
         if (scenario === 'bad-count') data.uploadedCount--;
         if (scenario === 'wrong-remote') data.remoteDir = 'wrong';
         if (scenario === 'duplicate-file') data.files[1] = data.files[0];
@@ -148,6 +159,91 @@ async function main() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const apiUrl = 'http://127.0.0.1:' + server.address().port;
   try {
+    // Record storage must fail locally without following a config or project ancestor link.
+    const linkTypes = process.platform === 'win32' ? ['junction', 'dir'] : ['dir'];
+    for (const type of linkTypes) {
+      for (const existingRecord of [false, true]) {
+        const project = fixture(apiUrl);
+        const external = fixture(apiUrl);
+        const externalRecord = path.join(external.root, 'mikit-publish.record.json');
+        const sentinel = '{"external":"preserve"}\n';
+        if (existingRecord) fs.writeFileSync(externalRecord, sentinel);
+        const beforeFiles = fs.readdirSync(external.root).sort();
+        const link = path.join(project.root, 'config');
+        try { fs.symlinkSync(external.root, link, type); } catch (error) {
+          if (process.platform !== 'win32' || type !== 'dir' || error.code !== 'EPERM') throw error;
+          console.log('SKIP record directory symlink: Windows symlink permission unavailable');
+          continue;
+        }
+        try {
+          scenario = 'drop-upload';
+          const before = requests.length;
+          const matchesLink = error => /符号链接|junction/.test(error.message) && error.message.includes(link);
+          await assert.rejects(publishAssets({ projectDir: project.root }), matchesLink);
+          const failed = await runCli(project.root, ['publish']);
+          assert.equal(failed.status, 1);
+          assert.match(failed.stderr, /\[mikit publish\].*(符号链接|junction)/);
+          assert.doesNotMatch(failed.stderr, /\n\s+at\s/);
+          assert.equal(requests.length, before, 'unsafe record parents must fail before network requests, including failed uploads');
+          assert.deepEqual(fs.readdirSync(external.root).sort(), beforeFiles, 'must not create external records or temporary files');
+          if (existingRecord) assert.equal(fs.readFileSync(externalRecord, 'utf8'), sentinel);
+          else assert.equal(fs.existsSync(externalRecord), false);
+        } finally { fs.unlinkSync(link); }
+      }
+    }
+    const ancestorProject = fixture(apiUrl);
+    const aliasParent = fixture(apiUrl);
+    const projectLink = path.join(aliasParent.root, 'project-link');
+    fs.symlinkSync(ancestorProject.root, projectLink, process.platform === 'win32' ? 'junction' : 'dir');
+    try {
+      const before = requests.length;
+      await assert.rejects(publishAssets({ projectDir: projectLink }), error => /符号链接|junction/.test(error.message) && error.message.includes(projectLink));
+      assert.equal(requests.length, before, 'a linked project ancestor must fail before network requests');
+      assert.equal(fs.existsSync(path.join(ancestorProject.root, 'config')), false);
+    } finally { fs.unlinkSync(projectLink); }
+    const danglingProject = fixture(apiUrl);
+    const danglingExternal = fixture(apiUrl);
+    const danglingTarget = path.join(danglingExternal.root, 'missing');
+    const danglingLink = path.join(danglingProject.root, 'config');
+    fs.symlinkSync(danglingTarget, danglingLink, process.platform === 'win32' ? 'junction' : 'dir');
+    try {
+      const before = requests.length;
+      await assert.rejects(publishAssets({ projectDir: danglingProject.root }), /符号链接|junction/);
+      assert.equal(requests.length, before);
+      assert.equal(fs.existsSync(danglingTarget), false, 'must not create a dangling link target');
+    } finally { fs.unlinkSync(danglingLink); }
+    const ordinaryProject = fixture(apiUrl);
+    write(ordinaryProject.root, 'config', 'not a directory');
+    const beforeOrdinary = requests.length;
+    await assert.rejects(publishAssets({ projectDir: ordinaryProject.root }), /普通目录/);
+    assert.equal(requests.length, beforeOrdinary);
+    assert.equal(fs.readFileSync(path.join(ordinaryProject.root, 'config'), 'utf8'), 'not a directory');
+
+    const changedProject = fixture(apiUrl);
+    const changedExternal = fixture(apiUrl);
+    const changedDir = path.join(changedProject.root, 'config');
+    const savedDir = path.join(changedProject.root, 'saved-config');
+    const changedRecord = path.join(changedExternal.root, 'mikit-publish.record.json');
+    fs.writeFileSync(changedRecord, '{"external":"unchanged"}');
+    const beforeChangedFiles = fs.readdirSync(changedExternal.root).sort();
+    const beforeChangedRequests = requests.length;
+    try {
+      await assert.rejects(publishAssets({
+        projectDir: changedProject.root,
+        log: () => {
+          fs.renameSync(changedDir, savedDir);
+          fs.symlinkSync(changedExternal.root, changedDir, process.platform === 'win32' ? 'junction' : 'dir');
+        }
+      }), /符号链接|junction/);
+      assert.equal(requests.length, beforeChangedRequests, 'recheck record parents before saving the upload phase');
+      assert.deepEqual(fs.readdirSync(changedExternal.root).sort(), beforeChangedFiles);
+      assert.equal(fs.readFileSync(changedRecord, 'utf8'), '{"external":"unchanged"}');
+    } finally {
+      if (fs.existsSync(savedDir)) {
+        fs.unlinkSync(changedDir);
+        fs.renameSync(savedDir, changedDir);
+      }
+    }
     scenario = 'success';
     const { root, config } = fixture(apiUrl);
     const original = fs.readFileSync(path.join(root, 'dist/pic/中文.css'));
@@ -159,9 +255,12 @@ async function main() {
     assert.equal(refreshed.category, 'game');
     assert.deepEqual(fs.readFileSync(path.join(root, 'dist/pic/中文.css')), original);
     assert.equal(result.phase, 'refresh_submitted');
-    let record = JSON.parse(fs.readFileSync(path.join(root, 'mikit-publish.record.json')));
+    let record = JSON.parse(fs.readFileSync(publishRecordPath(root)));
     assert.equal(record.lastSuccess.cdnJobId, 'refresh-id');
-    assert.equal(record.lastAttempt.files.some(file => Object.hasOwn(file, 'source')), false);
+    assert.equal(fs.existsSync(path.join(root, 'mikit-publish.record.json')), false, 'record stays under config');
+    assertSummary(record.lastAttempt, result.files);
+    assertSummary(record.lastSuccess, result.files);
+    assert.deepEqual(result.files, upload.files.map(({ status, ...file }) => file), 'runtime file evidence remains available');
 
     const active = publishAssets({ projectDir: root });
     await assert.rejects(publishAssets({ projectDir: root }), /已有发布任务/);
@@ -169,6 +268,7 @@ async function main() {
     const all = await publishAssets({ projectDir: root });
     assert.equal(all.files.length, 5);
     assert.equal(all.files.some(file => file.path === 'unselected.js'), false);
+
 
     const cases = [
       cfg => { cfg.targets.media[0].source = 'dist/missing'; },
@@ -193,7 +293,7 @@ async function main() {
       cfg => { cfg.cdnRoot += '?query=1'; },
       cfg => { cfg.targets = {}; }
     ];
-    const recordBeforePreflight = fs.readFileSync(path.join(root, 'mikit-publish.record.json'));
+    const recordBeforePreflight = fs.readFileSync(publishRecordPath(root));
     if (process.platform === 'win32') {
       const rootName = path.basename(root);
       const mixedCaseName = rootName.replace(/[a-z]/gi, (letter, index) => index % 2 ? letter.toUpperCase() : letter.toLowerCase());
@@ -207,7 +307,7 @@ async function main() {
         const before = requests.length;
         await assert.rejects(publishAssets({ projectDir: root, groups: ['media'] }), /source 必须位于项目内部的资源目录/);
         assert.equal(requests.length, before, 'case variants of the project root must not send any request');
-        assert.deepEqual(fs.readFileSync(path.join(root, 'mikit-publish.record.json')), recordBeforePreflight);
+        assert.deepEqual(fs.readFileSync(publishRecordPath(root)), recordBeforePreflight);
       }
     }
     for (const modify of cases) {
@@ -217,7 +317,7 @@ async function main() {
       const before = requests.length;
       await assert.rejects(publishAssets({ projectDir: root }));
       assert.equal(requests.length, before, 'invalid config must not send any request');
-      assert.deepEqual(fs.readFileSync(path.join(root, 'mikit-publish.record.json')), recordBeforePreflight);
+      assert.deepEqual(fs.readFileSync(publishRecordPath(root)), recordBeforePreflight);
     }
     configure(root, config);
     for (const protectedName of ['.git', '.svn', 'node_modules', '.GiT', '.SvN', 'NoDe_MoDuLeS']) {
@@ -226,7 +326,7 @@ async function main() {
         const protectedSource = path.join(protectedFixture.root, 'dist/media', nested ? 'nested/deeper' : '', protectedName);
         fs.mkdirSync(protectedSource, { recursive: true });
         if (nested) write(protectedSource, 'config', 'private metadata');
-        write(protectedFixture.root, 'mikit-publish.record.json', recordBeforePreflight);
+        write(protectedFixture.root, 'config/mikit-publish.record.json', recordBeforePreflight);
         const matchesProtectedPath = error => /受保护/.test(error.message) && error.message.includes(protectedSource);
         assert.throws(() => preparePublish(protectedFixture.root, protectedFixture.config, []), matchesProtectedPath);
         const before = requests.length;
@@ -238,7 +338,7 @@ async function main() {
           assert.ok(failed.stderr.includes(protectedSource));
         }
         assert.equal(requests.length, before, 'nested protected paths must fail before any network request');
-        assert.deepEqual(fs.readFileSync(path.join(protectedFixture.root, 'mikit-publish.record.json')), recordBeforePreflight);
+        assert.deepEqual(fs.readFileSync(publishRecordPath(protectedFixture.root)), recordBeforePreflight);
         if (nested) assert.equal(fs.readFileSync(path.join(protectedSource, 'config'), 'utf8'), 'private metadata');
       }
     }
@@ -287,20 +387,29 @@ async function main() {
     linked.targets.media[0].source = 'linked';
     assert.throws(() => preparePublish(root, linked, ['media']), /符号链接/);
 
-    for (const mode of ['bad-digest', 'bad-count', 'wrong-remote', 'duplicate-file', 'ftp-failed', 'wrong-job', 'queued', 'drop-upload', 'redirect', 'business-error', 'missing-upload-id']) {
+    for (const mode of ['bad-digest', 'bad-size', 'bad-count', 'wrong-remote', 'duplicate-file', 'ftp-failed', 'wrong-job', 'queued', 'drop-upload', 'redirect', 'business-error', 'missing-upload-id']) {
       scenario = mode;
       const before = requests.length;
       await assert.rejects(publishAssets({ projectDir: root, uploadWait: 40, pollInterval: 5 }), /未提交刷新/);
       assert.equal(requests.slice(before).some(request => request.url.endsWith('/refresh-jobs')), false);
       assert.equal(requests.slice(before).filter(request => request.method === 'POST').length, 1, 'must not retry POST');
+      record = JSON.parse(fs.readFileSync(publishRecordPath(root)));
+      assertSummary(record.lastAttempt, all.files);
+      assert.equal(record.lastAttempt.uploadVerified, false);
+      assert.equal(typeof record.lastAttempt.error, 'string');
+      assertSummary(record.lastSuccess, all.files);
+      assert.equal(record.lastSuccess.releaseId, all.releaseId);
     }
     for (const mode of ['bad-refresh', 'refresh-failed', 'refresh-missing-id', 'drop-refresh']) {
       scenario = mode;
       const before = requests.length;
       await assert.rejects(publishAssets({ projectDir: root }), /上传已成功并核对，刷新未确认成功/);
       assert.equal(requests.slice(before).filter(request => request.url.endsWith('/refresh-jobs')).length, 1);
-      record = JSON.parse(fs.readFileSync(path.join(root, 'mikit-publish.record.json')));
+      record = JSON.parse(fs.readFileSync(publishRecordPath(root)));
       assert.equal(record.lastAttempt.uploadVerified, true);
+      assertSummary(record.lastAttempt, all.files);
+      assert.equal(typeof record.lastAttempt.error, 'string');
+      assertSummary(record.lastSuccess, all.files);
       assert.equal(record.lastSuccess.releaseId, all.releaseId, 'failed refresh preserves previous successful release');
     }
     scenario = 'success';

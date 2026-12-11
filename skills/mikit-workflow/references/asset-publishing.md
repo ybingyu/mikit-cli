@@ -43,7 +43,7 @@ mikit publish images media
 
 The command preflights the selected batch and builds the archive before its first network request. It then uploads with `overwrite=true`, waits for the upload task, verifies the remote directory, archive digest, file count, per-file size and SHA-256, and only then submits deduplicated directory refresh URLs.
 
-The project-root `mikit-publish.record.json` stores `lastAttempt` and the latest confirmed `lastSuccess`, including phase, groups, file evidence, upload task ID, refresh task ID, and errors. Preserve it for diagnosis and audit. A temporary system lock prevents concurrent publication for the same real project path; do not delete a reported lock until confirming no publish process is running and the previous attempt is no longer active.
+The project `config/mikit-publish.record.json` stores `lastAttempt` and the latest confirmed `lastSuccess`, including phase, groups, file count, total size, upload task ID, refresh task ID, and errors. It stores a compact publish summary rather than a per-file list. Preserve it for diagnosis and audit. A temporary system lock prevents concurrent publication for the same real project path; do not delete a reported lock until confirming no publish process is running and the previous attempt is no longer active.
 
 Network POSTs are not automatically retried. Do not manually retry after a timeout, dropped connection, malformed response, unknown result, or failed record write until the original upload and refresh tasks have been checked. Reusing the command creates a new release and can repeat an external write.
 
@@ -66,7 +66,7 @@ A valid refresh job ID and matching directory response with status `submitted`, 
 - Selected groups, file count, and total size.
 - Upload directory and refresh directories.
 - Upload and refresh task IDs.
-- `mikit-publish.record.json` path and final recorded phase.
+- `config/mikit-publish.record.json` path and final recorded phase.
 - “CDN refresh submitted; actual availability still requires verification.”
 
 Even a `completed` submission response is not direct CDN content verification. Do not claim that caches are already refreshed or assets are live unless the user separately authorizes and performs an appropriate availability check.

@@ -29,6 +29,379 @@ function fakeSubset(_command, args) {
   return { status: 0 };
 }
 
+
+
+const fileLockCases = [
+  ['unused font', 'EBUSY', 'unlinkSync', 'b.ttf'],
+  ['remote font', 'EPERM', 'unlinkSync', 'remote.ttf'],
+  ['unreferenced font', 'EACCES', 'unlinkSync', 'orphan.otf'],
+  ['previous character list', 'EBUSY', 'unlinkSync', 'txt/b.txt'],
+  ['legacy character list', 'EPERM', 'unlinkSync', 'manifest/a.txt'],
+  ['previous report', 'EACCES', 'unlinkSync', 'txt/font-report.json'],
+  ['legacy report', 'EBUSY', 'unlinkSync', 'manifest/font-report.md'],
+  ['subset target', 'EPERM', 'unlinkSync', 'a.ttf'],
+  ['subset replacement', 'EACCES', 'renameSync', 'a-subset.ttf'],
+  ['failed current subset cleanup', 'EBUSY', 'unlinkSync', 'a-subset.ttf'],
+  ['failed previous subset cleanup', 'EPERM', 'unlinkSync', 'a-subset.ttf'],
+];
+for (const [phase, code, operation, suffix] of fileLockCases) {
+  test('font files recover from temporary ' + code + ' during ' + phase, (t) => {
+    const root = fixture(t);
+    const target = path.join(root, 'dist', 'font');
+    const textDir = path.join(target, 'txt');
+    fs.mkdirSync(textDir);
+    fs.writeFileSync(path.join(textDir, 'b.txt'), 'old-b');
+    fs.writeFileSync(path.join(textDir, 'font-report.json'), 'old-report');
+    const legacyDir = path.join(root, 'font');
+    fs.mkdirSync(legacyDir);
+    fs.writeFileSync(path.join(legacyDir, 'a.txt'), 'old-a');
+    fs.writeFileSync(path.join(legacyDir, 'font-report.md'), 'old-report');
+    fs.writeFileSync(path.join(legacyDir, 'notes.txt'), 'keep');
+    fs.writeFileSync(path.join(root, 'dist', 'index.html'), '<span class="a">甲</span>');
+    fs.appendFileSync(path.join(root, 'dist', 'style.css'), '@font-face{font-family:Remote;src:url(https://example.test/remote.ttf)}');
+    fs.writeFileSync(path.join(target, 'remote.ttf'), 'remote');
+    fs.writeFileSync(path.join(target, 'orphan.otf'), 'orphan');
+    if (phase === 'failed previous subset cleanup') {
+      fs.appendFileSync(path.join(root, 'dist', 'style.css'), '@font-face{font-family:A;src:url(font/a.ttf),url(font/a.woff)}');
+    }
+    const original = fs[operation];
+    const wait = Atomics.wait;
+    const waits = [];
+    let attempts = 0;
+    try {
+      Atomics.wait = (_array, _index, _value, delay) => { waits.push(delay); return 'timed-out'; };
+      fs[operation] = function(file, ...args) {
+        if (file.includes('.mikit-font-stage-') && file.endsWith(path.join(...suffix.split('/')))) {
+          attempts++;
+          if (attempts < 3) throw Object.assign(new Error('temporarily locked'), { code });
+        }
+        return original(file, ...args);
+      };
+      const commandRunner = (command, args) => {
+        const result = fakeSubset(command, args);
+        if (phase === 'failed current subset cleanup' || (phase === 'failed previous subset cleanup' && args.includes('--flavor=woff'))) return { status: 9 };
+        return result;
+      };
+      if (phase.startsWith('failed ')) {
+        assert.throws(() => subsetFonts({ projectDir: root, commandRunner }), /pyftsubset.*退出码: 9/);
+        assert.equal(fs.readFileSync(path.join(target, 'a.ttf'), 'utf8'), 'original-a');
+        assert.equal(fs.readFileSync(path.join(textDir, 'font-report.json'), 'utf8'), 'old-report');
+      } else {
+        const result = subsetFonts({ projectDir: root, commandRunner });
+        assert.equal(result.processed.length, 1);
+        assert.equal(fs.readFileSync(path.join(target, 'a.ttf'), 'utf8'), 'subset');
+        assert.equal(fs.readFileSync(path.join(textDir, 'a.txt'), 'utf8'), '甲');
+        assert.ok(fs.existsSync(result.report));
+        for (const relative of ['b.ttf', 'remote.ttf', 'orphan.otf', 'txt/b.txt', 'txt/font-report.json']) {
+          assert.equal(fs.existsSync(path.join(target, relative)), false, relative);
+        }
+        assert.equal(fs.readFileSync(path.join(legacyDir, 'notes.txt'), 'utf8'), 'keep');
+      }
+      assert.equal(attempts, 3);
+      assert.deepEqual(waits, [100, 200]);
+    } finally {
+      fs[operation] = original;
+      Atomics.wait = wait;
+    }
+    for (const name of ['a', 'b']) assert.equal(fs.readFileSync(path.join(root, 'wwwroot', 'font', name + '.ttf'), 'utf8'), 'original-' + name);
+    assert.equal(fs.readdirSync(root).some(name => name.startsWith('.mikit-font-stage-')), false);
+  });
+}
+
+for (const operation of ['unlinkSync', 'renameSync']) {
+  for (const code of ['EBUSY', 'EIO']) {
+    test('font file ' + operation + ' reports persistent ' + code + ' without publishing changes', (t) => {
+      const root = fixture(t);
+      const options = { projectDir: root, commandRunner: fakeSubset };
+      subsetFonts(options);
+      const target = path.join(root, 'dist', 'font');
+      const previous = ['a.ttf', 'b.ttf', 'txt/a.txt', 'txt/b.txt', 'txt/font-report.md']
+        .map(name => [name, fs.readFileSync(path.join(target, name))]);
+      fs.writeFileSync(path.join(root, 'dist', 'index.html'), '<span class="a">新</span>');
+      const original = fs[operation];
+      const wait = Atomics.wait;
+      const log = console.log;
+      const logs = [];
+      const waits = [];
+      const failure = Object.assign(new Error('file operation failed'), { code });
+      let attempts = 0;
+      let lockedPath;
+      try {
+        Atomics.wait = (_array, _index, _value, delay) => { waits.push(delay); return 'timed-out'; };
+        console.log = message => logs.push(message);
+        fs[operation] = function(file, ...args) {
+          if (file.includes('.mikit-font-stage-') && path.basename(file) === (operation === 'unlinkSync' ? 'b.ttf' : 'a-subset.ttf')) {
+            attempts++;
+            lockedPath = file;
+            throw failure;
+          }
+          return original(file, ...args);
+        };
+        assert.throws(() => subsetFonts(options), error => {
+          assert.equal(error.code, code);
+          if (code === 'EIO') assert.equal(error, failure);
+          else {
+            assert.ok(error.message.includes(lockedPath));
+            assert.match(error.message, /重试/);
+            assert.match(error.message, /占用|权限/);
+            assert.equal(error.cause, failure);
+            assert.equal(error.path, lockedPath);
+          }
+          return true;
+        });
+      } finally {
+        fs[operation] = original;
+        Atomics.wait = wait;
+        console.log = log;
+      }
+      assert.equal(attempts, code === 'EIO' ? 1 : 6);
+      assert.equal(waits.length, attempts - 1);
+      for (const [name, content] of previous) assert.deepEqual(fs.readFileSync(path.join(target, name)), content);
+      assert.equal(logs.some(message => message.includes('字体处理完成')), false);
+      assert.equal(fs.readdirSync(root).some(name => name.startsWith('.mikit-font-stage-')), false);
+    });
+  }
+}
+
+for (const failedFormat of ['ttf', 'woff']) {
+  test('locked partial ' + failedFormat + ' cleanup preserves the pyftsubset failure', (t) => {
+    const root = fixture(t);
+    fs.appendFileSync(path.join(root, 'dist', 'style.css'), '@font-face{font-family:A;src:url(font/a.ttf),url(font/a.woff)}');
+    const unlink = fs.unlinkSync;
+    const wait = Atomics.wait;
+    const warn = console.warn;
+    const warnings = [];
+    try {
+      Atomics.wait = () => 'timed-out';
+      console.warn = message => warnings.push(message);
+      fs.unlinkSync = function(file) {
+        if (file.includes('.mikit-font-stage-') && path.basename(file) === 'a-subset.ttf') {
+          throw Object.assign(new Error('partial font still locked'), { code: 'EBUSY' });
+        }
+        return unlink(file);
+      };
+      assert.throws(() => subsetFonts({ projectDir: root,
+        commandRunner(command, args) {
+          fakeSubset(command, args);
+          return { status: args.includes('--flavor=woff') || failedFormat === 'ttf' ? 9 : 0 };
+        },
+      }), /pyftsubset.*退出码: 9/);
+      assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'a.ttf'), 'utf8'), 'original-a');
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0], /\[mikit font\].*清理失败.*EBUSY/);
+    } finally {
+      fs.unlinkSync = unlink;
+      Atomics.wait = wait;
+      console.warn = warn;
+    }
+  });
+}
+
+for (const [phase, code] of [['backup', 'EPERM'], ['publish', 'EBUSY'], ['rollback', 'EACCES']]) {
+  test('font publication recovers from a temporary ' + code + ' during ' + phase, (t) => {
+    const root = fixture(t);
+    const target = path.join(root, 'dist', 'font');
+    const manifest = path.join(root, 'font');
+    fs.mkdirSync(manifest);
+    fs.writeFileSync(path.join(manifest, 'notes.txt'), 'keep');
+    const rename = fs.renameSync;
+    let attempts = 0;
+    try {
+      fs.renameSync = function(from, to) {
+        if (phase === 'rollback' && from.includes('.mikit-font-stage-') && to === manifest) {
+          throw new Error('later manifest publication failed');
+        }
+        const selected = phase === 'backup' ? from === target && path.basename(to).startsWith('.mikit-font-backup-')
+          : phase === 'publish' ? from.includes('.mikit-font-stage-') && to === target
+            : path.basename(from).startsWith('.mikit-font-backup-') && to === target;
+        if (selected && ++attempts < 3) {
+          throw Object.assign(new Error('temporarily locked'), { code });
+        }
+        return rename(from, to);
+      };
+      if (phase === 'rollback') {
+        assert.throws(() => subsetFonts({ projectDir: root, commandRunner: fakeSubset }), (error) => {
+          assert.match(error.message, /later manifest publication failed/);
+          assert.doesNotMatch(error.message, /回滚不完整/);
+          return true;
+        });
+      } else {
+        const result = subsetFonts({ projectDir: root, commandRunner: fakeSubset });
+        assert.equal(result.processed.length, 2);
+        assert.equal(fs.readFileSync(result.manifests[0], 'utf8'), '甲');
+        assert.ok(fs.existsSync(result.report));
+      }
+    } finally {
+      fs.renameSync = rename;
+    }
+    assert.equal(attempts, 3);
+    assert.equal(fs.readFileSync(path.join(target, 'a.ttf'), 'utf8'), phase === 'rollback' ? 'original-a' : 'subset');
+    assert.equal(fs.readFileSync(path.join(manifest, 'notes.txt'), 'utf8'), 'keep');
+    for (const parent of [root, path.dirname(target)]) {
+      assert.equal(fs.readdirSync(parent).some(name => /^\.mikit-font-(?:stage|backup)-/.test(name)), false);
+    }
+  });
+}
+
+for (const phase of ['backup', 'publish']) {
+  test('persistent ' + phase + ' lock reports the paths and retains previous fonts and reports', (t) => {
+    const root = fixture(t);
+    const options = { projectDir: root, commandRunner: fakeSubset };
+    subsetFonts(options);
+    const target = path.join(root, 'dist', 'font');
+    const previous = ['a.ttf', 'b.ttf', 'txt/a.txt', 'txt/b.txt', 'txt/font-report.md']
+      .map(name => [name, fs.readFileSync(path.join(target, name))]);
+    fs.writeFileSync(path.join(root, 'dist', 'index.html'), '<span class="a">新</span>');
+    const rename = fs.renameSync;
+    const wait = Atomics.wait;
+    const log = console.log;
+    const logs = [];
+    let attempts = 0;
+    const waits = [];
+    try {
+      Atomics.wait = (_array, _index, _value, delay) => { waits.push(delay); return 'timed-out'; };
+      console.log = message => logs.push(message);
+      fs.renameSync = function(from, to) {
+        const selected = phase === 'backup' ? from === target && path.basename(to).startsWith('.mikit-font-backup-')
+          : from.includes('.mikit-font-stage-') && to === target;
+        if (selected) {
+          attempts++;
+          throw Object.assign(new Error('persistent file lock'), { code: 'EPERM' });
+        }
+        return rename(from, to);
+      };
+      assert.throws(() => subsetFonts(options), (error) => {
+        assert.equal(error.code, 'EPERM');
+        assert.ok(error.message.includes(target));
+        assert.match(error.message, /重试/);
+        assert.match(error.message, /占用|权限/);
+        assert.doesNotMatch(error.message, /回滚不完整/);
+        return true;
+      });
+    } finally {
+      fs.renameSync = rename;
+      Atomics.wait = wait;
+      console.log = log;
+    }
+    assert.ok(attempts > 1 && attempts <= 6, 'retries must be bounded');
+    assert.equal(waits.length, attempts - 1);
+    assert.ok(waits.every(delay => delay > 0));
+    for (const [name, content] of previous) assert.deepEqual(fs.readFileSync(path.join(target, name)), content);
+    assert.equal(logs.some(message => message.includes('字体处理完成')), false);
+    assert.equal(fs.readdirSync(path.dirname(target)).some(name => name.startsWith('.mikit-font-backup-')), false);
+  });
+}
+
+
+test('persistent rollback lock preserves the recovery backup and identifies incomplete rollback', (t) => {
+  const root = fixture(t);
+  const target = path.join(root, 'dist', 'font');
+  const manifest = path.join(root, 'font');
+  fs.mkdirSync(manifest);
+  fs.writeFileSync(path.join(manifest, 'notes.txt'), 'keep');
+  const rename = fs.renameSync;
+  const wait = Atomics.wait;
+  let attempts = 0;
+  try {
+    Atomics.wait = () => 'timed-out';
+    fs.renameSync = function(from, to) {
+      if (from.includes('.mikit-font-stage-') && to === manifest) throw new Error('later manifest publication failed');
+      if (path.basename(from).startsWith('.mikit-font-backup-') && to === target) {
+        attempts++;
+        throw Object.assign(new Error('persistent recovery lock'), { code: 'EPERM' });
+      }
+      return rename(from, to);
+    };
+    assert.throws(() => subsetFonts({ projectDir: root, commandRunner: fakeSubset }), (error) => {
+      assert.match(error.message, /回滚不完整/);
+      assert.match(error.message, /later manifest publication failed/);
+      assert.match(error.message, /\.mikit-font-backup-/);
+      assert.ok(error.message.includes(target));
+      return true;
+    });
+  } finally {
+    fs.renameSync = rename;
+    Atomics.wait = wait;
+  }
+  assert.ok(attempts > 1 && attempts <= 6);
+  const backups = fs.readdirSync(path.dirname(target)).filter(name => name.startsWith('.mikit-font-backup-'));
+  assert.equal(backups.length, 1);
+  assert.equal(fs.readFileSync(path.join(path.dirname(target), backups[0], 'a.ttf'), 'utf8'), 'original-a');
+  assert.equal(fs.readFileSync(path.join(manifest, 'notes.txt'), 'utf8'), 'keep');
+});
+
+test('font publication does not retry an unrelated rename error', (t) => {
+  const root = fixture(t);
+  const target = path.join(root, 'dist', 'font');
+  const rename = fs.renameSync;
+  const failure = Object.assign(new Error('unrelated I/O failure'), { code: 'EIO' });
+  let attempts = 0;
+  try {
+    fs.renameSync = function(from, to) {
+      if (from === target) {
+        attempts++;
+        throw failure;
+      }
+      return rename(from, to);
+    };
+    assert.throws(() => subsetFonts({ projectDir: root, commandRunner: fakeSubset }), error => error === failure);
+  } finally {
+    fs.renameSync = rename;
+  }
+  assert.equal(attempts, 1);
+  assert.equal(fs.readFileSync(path.join(target, 'a.ttf'), 'utf8'), 'original-a');
+});
+
+for (const phase of ['rollback', 'backup cleanup']) {
+  test('font publication retries temporary removal locks during ' + phase, (t) => {
+    const root = fixture(t);
+    const target = path.join(root, 'dist', 'font');
+    const manifest = path.join(root, 'font');
+    fs.mkdirSync(manifest);
+    fs.writeFileSync(path.join(manifest, 'notes.txt'), 'keep');
+    const rename = fs.renameSync;
+    const remove = fs.rmSync;
+    const warn = console.warn;
+    const warnings = [];
+    let attempts = 0;
+    try {
+      console.warn = message => warnings.push(message);
+      fs.renameSync = function(from, to) {
+        if (phase === 'rollback' && from.includes('.mikit-font-stage-') && to === manifest) {
+          throw new Error('later manifest publication failed');
+        }
+        return rename(from, to);
+      };
+      fs.rmSync = function(directory, options) {
+        const selected = phase === 'rollback' ? directory === target
+          : path.dirname(directory) === path.dirname(target) && path.basename(directory).startsWith('.mikit-font-backup-');
+        if (selected && ++attempts < 3) {
+          throw Object.assign(new Error('temporary removal lock'), { code: 'EPERM' });
+        }
+        return remove(directory, options);
+      };
+      if (phase === 'rollback') {
+        assert.throws(() => subsetFonts({ projectDir: root, commandRunner: fakeSubset }), (error) => {
+          assert.match(error.message, /later manifest publication failed/);
+          assert.doesNotMatch(error.message, /回滚不完整/);
+          return true;
+        });
+      } else {
+        assert.equal(subsetFonts({ projectDir: root, commandRunner: fakeSubset }).processed.length, 2);
+      }
+    } finally {
+      fs.renameSync = rename;
+      fs.rmSync = remove;
+      console.warn = warn;
+    }
+    assert.equal(attempts, 3);
+    assert.deepEqual(warnings, []);
+    assert.equal(fs.readFileSync(path.join(target, 'a.ttf'), 'utf8'), phase === 'rollback' ? 'original-a' : 'subset');
+    assert.equal(fs.readFileSync(path.join(manifest, 'notes.txt'), 'utf8'), 'keep');
+    assert.equal(fs.readdirSync(path.dirname(target)).some(name => name.startsWith('.mikit-font-backup-')), false);
+  });
+}
+
 test('default TXT and report publish inside output font/txt with working links', (t) => {
   const root = fixture(t);
   const result = subsetFonts({ projectDir: root, commandRunner: fakeSubset });
@@ -44,6 +417,121 @@ test('default TXT and report publish inside output font/txt with working links',
     assert.ok(fs.existsSync(path.resolve(path.dirname(result.report), decodeURIComponent(match[1]))), match[1]);
   }
   assert.equal(fs.existsSync(path.join(root, 'font')), false);
+});
+
+for (const code of ['EPERM', 'EBUSY', 'ENOTEMPTY']) {
+  test('staging cleanup retries a temporary ' + code + ' and removes the staging directory', (t) => {
+    const root = fixture(t);
+    const remove = fs.rmSync;
+    const warn = console.warn;
+    const warnings = [];
+    let attempts = 0;
+    let stageRoot;
+    try {
+      console.warn = message => warnings.push(message);
+      fs.rmSync = function(target, options) {
+        if (path.dirname(target) === root && path.basename(target).startsWith('.mikit-font-stage-')) {
+          stageRoot = target;
+          attempts++;
+          if (attempts < 3) throw Object.assign(new Error('temporary directory is locked'), { code });
+        }
+        return remove(target, options);
+      };
+      const result = subsetFonts({ projectDir: root, commandRunner: fakeSubset });
+      assert.equal(result.processed.length, 2);
+      assert.equal(attempts, 3);
+      assert.equal(fs.existsSync(stageRoot), false);
+      assert.deepEqual(warnings, []);
+    } finally {
+      fs.rmSync = remove;
+      console.warn = warn;
+    }
+  });
+}
+
+test('staging cleanup does not retry unrelated filesystem errors', (t) => {
+  const root = fixture(t);
+  const remove = fs.rmSync;
+  const warn = console.warn;
+  const warnings = [];
+  let attempts = 0;
+  try {
+    console.warn = message => warnings.push(message);
+    fs.rmSync = function(target, options) {
+      if (path.dirname(target) === root && path.basename(target).startsWith('.mikit-font-stage-')) {
+        attempts++;
+        throw Object.assign(new Error('unrelated cleanup failure'), { code: 'EIO' });
+      }
+      return remove(target, options);
+    };
+    const result = subsetFonts({ projectDir: root, commandRunner: fakeSubset });
+    assert.equal(result.processed.length, 2);
+    assert.equal(attempts, 1);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /EIO/);
+  } finally {
+    fs.rmSync = remove;
+    console.warn = warn;
+  }
+});
+
+test('staging cleanup failure preserves the original font processing error and old output', (t) => {
+  const root = fixture(t);
+  const remove = fs.rmSync;
+  const warn = console.warn;
+  const warnings = [];
+  let attempts = 0;
+  try {
+    console.warn = message => warnings.push(message);
+    fs.rmSync = function(target, options) {
+      if (path.dirname(target) === root && path.basename(target).startsWith('.mikit-font-stage-')) {
+        attempts++;
+        throw Object.assign(new Error('temporary directory is locked'), { code: 'EPERM' });
+      }
+      return remove(target, options);
+    };
+    assert.throws(() => subsetFonts({ projectDir: root,
+      commandRunner() { return { status: 9 }; },
+    }), /pyftsubset.*退出码: 9/);
+    assert.equal(attempts, 4);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /\[mikit font\].*临时目录清理失败/);
+    assert.ok(warnings[0].includes(root));
+    assert.match(warnings[0], /EPERM/);
+    assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'a.ttf'), 'utf8'), 'original-a');
+    assert.equal(fs.existsSync(path.join(root, 'dist', 'font', 'txt')), false);
+  } finally {
+    fs.rmSync = remove;
+    console.warn = warn;
+  }
+});
+
+test('staging cleanup failure after publication warns without failing successful font output', (t) => {
+  const root = fixture(t);
+  const remove = fs.rmSync;
+  const warn = console.warn;
+  const warnings = [];
+  try {
+    console.warn = message => warnings.push(message);
+    fs.rmSync = function(target, options) {
+      if (path.dirname(target) === root && path.basename(target).startsWith('.mikit-font-stage-')) {
+        throw Object.assign(new Error('temporary directory is locked'), { code: 'EPERM' });
+      }
+      return remove(target, options);
+    };
+    const result = subsetFonts({ projectDir: root, commandRunner: fakeSubset });
+    assert.equal(result.processed.length, 2);
+    assert.ok(fs.existsSync(result.report));
+    assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'a.ttf'), 'utf8'), 'subset');
+    assert.equal(fs.readFileSync(path.join(root, 'dist', 'font', 'txt', 'a.txt'), 'utf8'), '甲');
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /\[mikit font\].*临时目录清理失败/);
+    assert.ok(warnings[0].includes(root));
+    assert.match(warnings[0], /EPERM/);
+  } finally {
+    fs.rmSync = remove;
+    console.warn = warn;
+  }
 });
 
 test('default TXT and report follow custom output and explicit manifest keeps its location', (t) => {
