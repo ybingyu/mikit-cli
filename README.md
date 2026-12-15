@@ -157,7 +157,7 @@ mikit init
 - `replace.include` 默认使用 `["**/*.css"]`；`syncSvn.files` 默认使用 `["*"]`，仍只同步 CSS。
 - `replace.rules` 默认包含一条 `disabled: false` 且限定 CSS 的资源地址替换示例，该规则会执行；请按项目修改示例地址。如果暂时不执行，可将 `disabled` 改为 `true`。
 - `syncSvn.targets` 默认是空数组，需填写一个或多个项目对应的 SVN CSS 目录后才能执行 `mikit sync-svn`。
-- `mikit.publish` 默认生成空的 `apiUrl`、`remoteDir`、`cdnRoot` 和 `targets`；填写真实发布目标后才能执行 `npm run publish:assets`，普通构建不会触发上传。
+- `mikit.publish` 默认使用部门发布 API，`cdnRoot` 留空时自动识别 CDN；首次只需确认完整 FTP 活动目录和资源映射后执行 `mikit publish`，普通构建不会触发上传。
 - `mikit.png` 默认生成 `mode: "quantize"` 和 `colors: 256`；如需原有严格无损压缩，改为 `mode: "lossless"`。
 
 `init` 实际生成的字体配置是：
@@ -176,7 +176,7 @@ mikit init
 }
 ```
 
-其中 `pages: []` 表示只做静态 HTML/CSS 扫描，不启动浏览器。`waitFor` 和 `browserExecutable` 是受支持的可选字段，但 `init` 默认不生成，需要动态页面等待或指定浏览器时再手动添加。
+其中 `pages: []` 表示不启动浏览器。静态扫描仍会分析构建后的 HTML、CSS 以及内联和本地脚本中可解析的 Vue 展示文案。`waitFor` 和 `browserExecutable` 是受支持的可选字段，但 `init` 默认不生成，需要动态页面等待或指定浏览器时再手动添加。
 
 如果当前目录已经存在 `package.json`，命令会报错退出并保留原文件，不会覆盖。原来的 `mikit init <project-name>` 项目模板功能已移除。
 
@@ -448,8 +448,10 @@ mikit font --font-page "**/*.html" --font-manifest "font-manifests"
 - 如果项目没有可发现的源 SHTML（例如只有构建输出），会递归扫描输出目录中的 `**/*.html`，并排除文件名以 `_` 开头的 HTML。
 - `--font-page` 支持明确文件和 glob，例如 `index.html`、`pages/*.html`、`**/*.html`；传入后用于覆盖默认 SHTML 自动发现。指定模式没有匹配结果时，仍按兼容规则回退扫描输出目录根层的 `*.html`。匹配结果和动态 URL 映射出的本地 HTML 会去重后共同扫描。
 - 静态 CSS 匹配是轻量实现，不是完整浏览器 CSS 引擎。当前支持标签、ID、class、后代选择器、子选择器、字体继承、规则顺序、选择器优先级、`!important` 和内联 `font-family`；不应依赖复杂属性选择器或兄弟选择器进行字体识别。
-- HTML 中明确写出的字面文本都会参与扫描，包括 `v-if`、`v-else-if`、`v-else`、`v-show`、隐藏面板、未打开弹窗和 `<template>` 中的各状态文字。
-- Vue 的 `{{ ... }}`、`v-text`、`v-html`、部分绑定属性及 `v-for` 会尝试从构建后页面的内联脚本和本地脚本中静态求出可见文字（包括已知条件分支），不把变量名直接当作字符。无法静态求值、脚本解析失败、接口返回或运行时计算的内容会记录为风险；可通过动态页面或按字体族手工补字覆盖。静态提取不等于完整运行时执行。
+- 静态扫描会收集模板中直接写出的文字，包括 `v-if`、`v-else-if`、`v-else`、`v-show`、隐藏面板、未打开弹窗和 `<template>` 中的各状态文字。
+- Vue 的 `{{ ... }}`、`v-text`、`v-html`、部分绑定属性及 `v-for` 会尝试从构建后页面的内联脚本和本地脚本中静态求出可见文字（包括已知条件分支），不把变量名直接当作字符。静态扫描不会运行整段页面脚本。
+- 例如导航用 `v-for="item in navigation"` 显示 `{{ item.name }}` 和 `{{ item.hint }}`。如果 Vue 计算属性用 `map()` 和 `Object.assign({}, item, { isOpen, hint })` 合并普通对象，即使开放时间暂时无法确定，Mikit 仍可提取原数组中的固定名称和能解析出的提示文案，例如“3日解锁”和“敬请期待”。后面的同名字段会覆盖前面的值。只有以新建对象字面量为目标的合并支持这种静态提取。
+- 如果 `v-for` 无法解析出任何循环项，Mikit 会检查循环模板中使用本地字体的文字、子元素和伪元素，在报告的“动态文字风险”中标出对应位置。此时不会假设存在一条数据来采集文字。已确定为空的数组不会触发这项提示。
 - `::before`、`::after` 的 `content` 文字也会提取，包括没有普通文本的空元素；按伪元素实际匹配的字体族、字重和样式归类。支持 CSS 字符串、转义、文字片段拼接、`attr()`（含字符串默认值）以及可解析的 `var()` 自定义属性、别名和继承。
 - `content: attr(data-label, "默认")` 会读取宿主的 `data-label`；HTML 属性名不区分大小写。可静态求值的 Vue 属性绑定会收集已知分支，包括普通属性被移除后显示的默认文字；属性值为空字符串时不使用默认文字。继承的自定义属性中包含 `attr()` 时，读取定义该变量的元素属性。
 - 无法确定的 `content` 表达式（例如计数器）会保留其中已知文字并提示伪元素风险；不能保证未知动态文字完整。`url()` 图片和 `/` 后的无障碍替代文字不作为显示字形收集。
@@ -462,7 +464,7 @@ mikit font --font-page "**/*.html" --font-manifest "font-manifests"
 
 `--minfont` 是构建时开启字体处理的开关，`mikit font` 用于处理已有构建输出；两者都会自动读取当前项目 `package.json` 的 `mikit.font`。**动态 URL 只有写入 `mikit.font.pages` 才会访问**；`--font-page` 只控制静态 HTML 输入，不包含动态提取。
 
-对于 Vue/JavaScript、接口数据或 URL 查询参数渲染的文字，可以明确列出所有要采集的页面状态。以下域名是不可直接访问的文档示例，必须替换为本机实际 URL：
+先按字体核对报告中的“采集详情”和对应的 TXT 字符清单。如果固定标题和各状态提示已由静态扫描覆盖，就无需为这些文字配置 `pages`。对于仅在接口返回或特定 URL 状态下出现、静态扫描无法确定的文字，可在 `pages` 中列出能显示这些文字的完整地址，或用 `familyExtraText` 按字体族补字。下面的示例域名需要替换为实际可访问的地址。
 
 ```json
 {
@@ -706,7 +708,7 @@ npm run sync:svn
       "excludePages": ["*font*.shtml"]
     },
     "publish": {
-      "apiUrl": "",
+      "apiUrl": "http://172.24.143.126:8051",
       "remoteDir": "",
       "cdnRoot": "",
       "targets": {}
@@ -785,19 +787,16 @@ npm run sync:svn
 
 发布前先准备好要上传的构建结果；该命令不会构建、压缩或修改本地资源。它会递归上传所选目录的所有文件（包括字体目录内的字符清单和报告），覆盖远端同路径文件，核对上传结果后提交 CDN 目录刷新。请只选择实际需要上传的资源目录。
 
-在项目 `package.json` 中合并以下配置。所有地址均为不可直接使用的示例，必须向发布服务负责人确认真实 API 地址、FTP 活动目录、CDN 活动根地址和目录映射，不能从 CDN 地址推测 FTP 路径。
+在项目 `package.json` 中合并以下配置。发布服务默认使用部门地址，无须每个项目重新填写。确认活动的完整 FTP 上传目录及资源映射即可；下例目录仅为格式示例，请替换为实际目录，不从 CDN 地址推测 FTP 路径。已有项目首次配置发布时，在 `scripts` 中补上 `"publish:assets": "mikit publish"`。保留已有的同名命令和其他条目，所有分组共用一个入口，无需创建独立脚本文件。
 
 ```json
 {
-  "scripts": { "publish:assets": "mikit publish" },
   "mikit": {
     "publish": {
-      "apiUrl": "https://publish.example.test",
-      "remoteDir": "/nd/2026/activity",
-      "cdnRoot": "https://cdn.example.test/nd/2026/activity/",
+      "remoteDir": "/my/2026/11/novice",
       "targets": {
         "font": [{ "source": "dist/font", "dest": "font" }],
-        "images": [{ "source": "dist/img", "dest": "img" }],
+        "images": [{ "source": "dist/img", "dest": "img" }, { "source": "dist/pic", "dest": "pic" }],
         "media": [{ "source": "dist/media", "dest": "media" }]
       }
     }
@@ -805,11 +804,17 @@ npm run sync:svn
 }
 ```
 
-- `apiUrl`：发布服务的 HTTP(S) 根地址，仅协议、主机和可选端口，不附带 API 路径、账号、查询参数或 fragment。
-- `remoteDir`：完整 FTP 活动目录，使用正斜杠，不包含 `.` / `..` 片段。
-- `cdnRoot`：完整 HTTP(S) CDN 活动根地址，必须以 `/` 结尾，不包含账号、查询参数或 fragment。
+- `apiUrl`（可选）：部门默认地址为 `http://172.24.143.126:8051`，省略或留空均使用该地址；仅测试或使用其他服务时覆盖。自定义值为 HTTP(S) 根地址，仅协议、主机和可选端口，不附带 API 路径、账号、查询参数或 fragment。接口由服务端校验来源 IP 白名单，无须填写 FTP 账号或令牌。
+- `remoteDir`：完整 FTP 活动目录，例如 `/my/2026/11/novice`，使用正斜杠，不包含 `.` / `..` 片段。不要求额外配置活动简称、基础目录或日期。
+- `cdnRoot`（可选）：明确指定完整 HTTP(S) CDN 活动根地址时使用，必须以 `/` 结尾，不包含账号、查询参数或 fragment；它会覆盖自动识别和已保存的 CDN 地址。
 - `targets`：分组名可自定义，每组为一项或多项 `{source, dest}` 映射；删除不需要的组，所有被选中的源目录必须存在且包含文件。`source` 是项目内相对目录，`dest` 是活动目录下非空的相对目录，使用正斜杠。
 - 不允许项目根目录、项目外路径、符号链接或 junction；扫描路径任意层级出现 `.git`、`.svn`、`node_modules`（大小写不敏感）都会拒绝整批发布，不会静默跳过。远端映射冲突也会在上传前报错。
+
+`cdnRoot` 省略或留空时，先复用当前 API 和 FTP 活动目录对应的已保存 CDN 选择；没有记录则读取部门 `/app/v1/cdn/project-profiles` 映射，根据 FTP 目录前缀和 `wwwroot` 页面及 SSI 引用中的项目名称、官方脚本等证据识别项目。普通资源域名只作为辅助证据。映射会整组校验，读取失败、映射无效或项目身份冲突均停止，不会上传。只有映射有效但没有匹配项目时才使用 `https://wjdown.99.com/games/` 公共 CDN，并提醒核对适用性。识别得到的 CDN 基础地址后追加完整 FTP 目录，再追加各组的 `dest`，形成刷新目录。
+
+首次上传核对成功后保存 CDN 选择；即使刷新提交失败也保留。后续发布复用此地址，部门映射改变不会自动切换已有活动，映射服务临时不可用也不影响复用。改变 API 或 FTP 目录时重新识别；如需明确更换 CDN，可设置 `cdnRoot`。命令不会自动改写项目的 `package.json`。
+
+让 AI 配置发布时，它应先检查已有配置、识别可用信息，再询问“活动的 FTP 上传目录是什么？”并给出格式示例；对检测到的资源提出如 `dist/font → font/` 的映射建议供确认。仅在无法确定 CDN 时，再询问“活动通过哪个网址访问？也可以贴一个现有资源的完整网址”，不要求用户理解内部字段名。只配置不代表允许上传。
 
 在项目根目录按需执行其中一条：
 
@@ -819,11 +824,11 @@ mikit publish images media
 mikit publish
 ```
 
-最后一条会发布**全部已配置分组**。使用项目依赖或 npm scripts 时可执行 `npm run publish:assets -- font`；旧项目需先补充该 script。已配置并确认目标时，也可以让 AI “发布字体”或“发布图片和媒体”，缺少目标地址或目录映射时先补齐。
+最后一条会发布**全部已配置分组**。使用默认 npm 入口时，`npm run publish:assets -- font` 只发布字体，`npm run publish:assets -- images media` 发布指定的两个组。已配置并确认目标时，也可以让 AI “发布字体”或“发布图片和媒体”，缺少活动目录或资源映射时先补齐。
 
 单文件上限 100 MiB，总计上限 500 MiB / 1000 个文件，扫描条目最多 5000；压缩包必须小于 199 MB，完整上传请求小于 200 MB，刷新目录最多 20 个。超过限制会在联网前拒绝；按实际资源拆分分组后分别发布。
 
-项目 `config/mikit-publish.record.json` 保留最近尝试和最近一次确认成功的发布摘要、任务 ID 与错误。摘要包含文件数量和总字节数，不保存逐文件清单。命令不会自动重试：
+项目 `config/mikit-publish.record.json` 保留最近尝试和最近一次确认成功的发布摘要、任务 ID 与错误，以及上传核对成功后确定的 CDN 选择。摘要包含文件数量和总字节数，不保存逐文件清单。命令不会自动重试：
 
 - **本地预检失败**：尚未上传，按错误修正配置或目录后重试。
 - **上传失败或结果未知**：未提交刷新；先查原上传任务及记录，避免重复上传。

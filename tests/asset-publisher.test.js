@@ -10,6 +10,7 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { publishAssets, preparePublish } = require('../lib/asset-publisher');
 const { createPublishArchive } = require('../lib/publish-archive');
+const { DEFAULT_PUBLISH_API, resolvePublishCdn } = require('../lib/publish-cdn');
 
 const hash = content => crypto.createHash('sha256').update(content).digest('hex');
 const cli = path.resolve(__dirname, '../bin/mikit.js');
@@ -19,6 +20,14 @@ const requests = [];
 let scenario;
 let upload;
 let refreshed;
+const defaultProfiles = {
+  schemaVersion: 1,
+  profiles: [
+    { projectId: 'my', name: '魔域', ftpBasePrefixes: ['my'], resourceHosts: ['my.99.com'], cdnBaseUrl: 'https://myvideo.99.com/games/' },
+    { projectId: 'cos', name: '英魂之刃', ftpBasePrefixes: ['cos', 'moba'], resourceHosts: ['cos.99.com'], cdnBaseUrl: 'https://mobavideo.99.com/games/' }
+  ]
+};
+let profileData = structuredClone(defaultProfiles);
 
 function publishRecordPath(root) {
   return path.join(root, 'config', 'mikit-publish.record.json');
@@ -129,6 +138,10 @@ async function main() {
         upload.fileCount = upload.uploadedCount = upload.files.length;
         data = { uploadJobId: 'upload-id' };
         if (scenario === 'missing-upload-id') data = {};
+      } else if (request.method === 'GET' && request.url === '/app/v1/cdn/project-profiles') {
+        if (scenario === 'profiles-denied') { response.writeHead(403); response.end('{}'); return; }
+        if (scenario === 'profiles-dropped') { request.socket.destroy(); return; }
+        data = profileData;
       } else if (request.method === 'GET') {
         data = structuredClone(upload);
         if (scenario === 'bad-digest') data.files[0].sha256 = 'wrong';
@@ -164,6 +177,10 @@ async function main() {
     for (const type of linkTypes) {
       for (const existingRecord of [false, true]) {
         const project = fixture(apiUrl);
+        if (!existingRecord) {
+          project.config.cdnRoot = '';
+          configure(project.root, project.config);
+        }
         const external = fixture(apiUrl);
         const externalRecord = path.join(external.root, 'mikit-publish.record.json');
         const sentinel = '{"external":"preserve"}\n';
@@ -245,6 +262,188 @@ async function main() {
       }
     }
     scenario = 'success';
+    // Defaults and automatic CDN selection must not change upload/group semantics.
+    const automatic = fixture(apiUrl);
+    automatic.config.cdnRoot = '';
+    for (const value of [undefined, '', '  ']) {
+      const candidate = { ...automatic.config, apiUrl: value };
+      assert.equal(preparePublish(automatic.root, candidate, ['font']).apiUrl, DEFAULT_PUBLISH_API);
+    }
+    configure(automatic.root, automatic.config);
+    const automaticPackage = fs.readFileSync(path.join(automatic.root, 'package.json'));
+    const automaticBefore = requests.length;
+    const detected = await publishAssets({ projectDir: automatic.root, groups: ['images', 'media'] });
+    assert.equal(detected.cdnRoot, 'https://myvideo.99.com/games/my/2026/11/novice/');
+    assert.equal(detected.cdnSource, 'mapping');
+    assert.equal(detected.projectId, 'my');
+    assert.equal(refreshed.category, 'volcengine');
+    assert.deepEqual(refreshed.urls, ['img/', 'pic/', 'media/'].map(dest => detected.cdnRoot + dest));
+    assert.equal(requests[automaticBefore].url, '/app/v1/cdn/project-profiles');
+    assert.deepEqual(fs.readFileSync(path.join(automatic.root, 'package.json')), automaticPackage, 'publishing does not rewrite consumer configuration');
+    const savedSelection = JSON.parse(fs.readFileSync(publishRecordPath(automatic.root))).cdnSelection;
+    assert.equal(savedSelection.cdnRoot, detected.cdnRoot);
+    const reuseBefore = requests.length;
+    scenario = 'profiles-denied';
+    await publishAssets({ projectDir: automatic.root, groups: ['font'] });
+    assert.equal(requests.slice(reuseBefore).some(item => item.url.endsWith('/project-profiles')), false, 'saved CDN works while the mapping service is unavailable');
+    assert.deepEqual(refreshed.urls, [detected.cdnRoot + 'font/']);
+    scenario = 'success';
+    profileData.profiles[0].cdnBaseUrl = 'https://changed.example.test/games/';
+    await publishAssets({ projectDir: automatic.root, groups: ['font'] });
+    assert.deepEqual(refreshed.urls, [detected.cdnRoot + 'font/'], 'mapping updates must not silently switch an existing activity');
+    automatic.config.cdnRoot = 'https://custom.example.test/activity/';
+    configure(automatic.root, automatic.config);
+    await publishAssets({ projectDir: automatic.root, groups: ['font'] });
+    assert.deepEqual(refreshed.urls, [automatic.config.cdnRoot + 'font/'], 'explicit configuration overrides a saved selection');
+    profileData = structuredClone(defaultProfiles);
+
+    // Complete FTP directory changes require a fresh selection; the old root must not leak.
+    automatic.config.cdnRoot = '';
+    automatic.config.remoteDir = '/cos/2026/12/next';
+    configure(automatic.root, automatic.config);
+    const changedActivity = await publishAssets({ projectDir: automatic.root, groups: ['font'] });
+    assert.equal(changedActivity.cdnRoot, 'https://mobavideo.99.com/games/cos/2026/12/next/');
+    let lookedUp = false;
+    await resolvePublishCdn({ projectDir: automatic.root, apiUrl: 'http://other.example.test', remoteDir: savedSelection.remoteDir,
+      saved: savedSelection, request: async () => { lookedUp = true; return defaultProfiles; } });
+    assert.equal(lookedUp, true, 'a different API service must not reuse the old selection');
+
+    for (const markup of [
+      '<title>魔域活动</title>',
+      '<script src="https://my.99.com/script/public.js"></script>',
+      '<!--#include virtual="include/header.shtml" -->'
+    ]) {
+      const sourced = fixture(apiUrl);
+      delete sourced.config.cdnRoot;
+      sourced.config.remoteDir = '/department/2026/12/source';
+      configure(sourced.root, sourced.config);
+      write(sourced.root, 'wwwroot/index.shtml', markup);
+      write(sourced.root, 'wwwroot/include/header.shtml', '<h1>魔域</h1>');
+      const selection = await publishAssets({ projectDir: sourced.root, groups: ['font'] });
+      assert.equal(selection.projectId, 'my');
+      assert.equal(selection.cdnRoot, 'https://myvideo.99.com/games/department/2026/12/source/');
+    }
+    const evidenceProject = fixture(apiUrl);
+    write(evidenceProject.root, 'wwwroot/parts/header.shtml', '<!--# include file="heading.shtml" -->');
+    write(evidenceProject.root, 'wwwroot/parts/heading.shtml', '<h1><span>魔</span>域</h1>');
+    for (const [page, expected] of [
+      ['<!--# include virtual="/parts/header.shtml" -->', 'my'],
+      ['<title>英魂之刃</title><!-- #include virtual="/parts/header.shtml" -->', 'cos'],
+      ['<title>魔域</title><script>const example="<h1>英魂之刃</h1>";</script>', 'my'],
+      ['<!-- <title>魔域</title> --><script>const title="<title>英魂之刃</title>";</script>', null],
+      ['<div data-example="<h1>英魂之刃</h1>"></div><h1>魔<span>域</span></h1>', 'my']
+    ]) {
+      write(evidenceProject.root, 'wwwroot/index.shtml', page);
+      const result = await resolvePublishCdn({ projectDir: evidenceProject.root, apiUrl,
+        remoteDir: 'department/activity', request: async () => defaultProfiles });
+      assert.equal(result.projectId, expected, page);
+    }
+    for (const markup of ['<title>英魂之刃</title>', '<img src="https://cos.99.com/a.png">', '<title>魔域 英魂之刃</title>']) {
+      const conflict = fixture(apiUrl);
+      conflict.config.cdnRoot = '';
+      configure(conflict.root, conflict.config);
+      write(conflict.root, 'wwwroot/index.html', markup);
+      const before = requests.length;
+      await assert.rejects(publishAssets({ projectDir: conflict.root }), /不同项目/);
+      assert.deepEqual(requests.slice(before), [{ method: 'GET', url: '/app/v1/cdn/project-profiles' }]);
+      assert.equal(fs.existsSync(publishRecordPath(conflict.root)), false);
+    }
+    const unmatched = fixture(apiUrl);
+    unmatched.config.cdnRoot = '';
+    unmatched.config.remoteDir = '/unknown/2026/12/活动';
+    configure(unmatched.root, unmatched.config);
+    write(unmatched.root, 'wwwroot/index.html', '<!-- <title>魔域</title> --><h1>未登记活动</h1>');
+    const notices = [];
+    const fallback = await publishAssets({ projectDir: unmatched.root, groups: ['font'], log: message => notices.push(message) });
+    assert.equal(fallback.projectId, null);
+    assert.equal(fallback.cdnSource, 'fallback');
+    assert.equal(fallback.cdnRoot, 'https://wjdown.99.com/games/unknown/2026/12/%E6%B4%BB%E5%8A%A8/');
+    assert.equal(refreshed.category, 'game');
+    assert.ok(notices.some(message => /未匹配.*公共 CDN/.test(message)));
+    const fallbackCli = await runCli(unmatched.root, ['publish', 'font']);
+    assert.equal(fallbackCli.status, 0, fallbackCli.stderr);
+    assert.match(fallbackCli.stdout, /\[mikit publish\].*公共 CDN/);
+
+    const bounded = fixture(apiUrl);
+    const foreign = fixture(apiUrl);
+    write(foreign.root, 'header.shtml', '<title>英魂之刃</title>');
+    write(bounded.root, 'wwwroot/index.shtml', '<!--#include virtual="linked/header.shtml" --><!--#include file="../../' + path.basename(foreign.root) + '/header.shtml" -->');
+    const sourceLink = path.join(bounded.root, 'wwwroot', 'linked');
+    fs.symlinkSync(foreign.root, sourceLink, process.platform === 'win32' ? 'junction' : 'dir');
+    try {
+      const resolved = await resolvePublishCdn({ projectDir: bounded.root, apiUrl, remoteDir: 'my/2026/test', request: async () => defaultProfiles });
+      assert.equal(resolved.projectId, 'my', 'linked and out-of-root SSI evidence must be ignored');
+    } finally { fs.unlinkSync(sourceLink); }
+    write(bounded.root, 'wwwroot/index.shtml', '<img src="https://my.99.com/a.png">');
+    const unsupported = await resolvePublishCdn({ projectDir: bounded.root, apiUrl, remoteDir: 'my-other/2026/test', request: async () => defaultProfiles });
+    assert.equal(unsupported.cdnSource, 'fallback', 'prefixes match whole path segments; an ordinary resource host alone cannot identify a project');
+
+    // The complete mapping is validated, including rows unrelated to the current project.
+    for (const modify of [
+      data => { data.schemaVersion = 2; },
+      data => { data.profiles = []; },
+      data => { data.profiles.push(structuredClone(data.profiles[0])); },
+      data => { data.profiles[1].ftpBasePrefixes = ['my/sub']; },
+      data => { data.profiles[1].resourceHosts = ['my.99.com']; },
+      data => { data.profiles[1].cdnBaseUrl = 'http://unsafe.example.test/'; },
+      data => { data.profiles[1].cdnBaseUrl = 'https://cdn.example.test/a/../'; },
+      data => { data.profiles[1].cdnBaseUrl = 'https://cdn.example.test/%2e/'; },
+      data => { delete data.profiles[1].name; }
+    ]) {
+      profileData = structuredClone(defaultProfiles);
+      modify(profileData);
+      const invalid = fixture(apiUrl);
+      invalid.config.cdnRoot = '';
+      configure(invalid.root, invalid.config);
+      const before = requests.length;
+      await assert.rejects(publishAssets({ projectDir: invalid.root }), /无法读取有效的部门 CDN 映射/);
+      assert.deepEqual(requests.slice(before), [{ method: 'GET', url: '/app/v1/cdn/project-profiles' }]);
+      assert.equal(fs.existsSync(publishRecordPath(invalid.root)), false);
+    }
+    profileData = structuredClone(defaultProfiles);
+    for (const mode of ['profiles-denied', 'profiles-dropped']) {
+      scenario = mode;
+      const unavailable = fixture(apiUrl);
+      unavailable.config.cdnRoot = '';
+      configure(unavailable.root, unavailable.config);
+      const previousRecord = mode === 'profiles-dropped' ? JSON.stringify({
+        lastSuccess: { releaseId: 'previous-release' }, cdnSelection: { ...savedSelection, remoteDir: 'previous/activity' }
+      }) : null;
+      if (previousRecord) write(unavailable.root, 'config/mikit-publish.record.json', previousRecord);
+      const before = requests.length;
+      const failed = await runCli(unavailable.root, ['publish', 'font']);
+      assert.equal(failed.status, 1);
+      assert.match(failed.stderr, /\[mikit publish\].*无法读取有效的部门 CDN 映射/);
+      assert.doesNotMatch(failed.stderr, /\n\s+at\s/);
+      assert.deepEqual(requests.slice(before), [{ method: 'GET', url: '/app/v1/cdn/project-profiles' }]);
+      if (previousRecord) assert.equal(fs.readFileSync(publishRecordPath(unavailable.root), 'utf8'), previousRecord, 'mapping failure preserves previous activity evidence');
+      else assert.equal(fs.existsSync(publishRecordPath(unavailable.root)), false);
+    }
+    scenario = 'bad-refresh';
+    const refreshFailure = fixture(apiUrl);
+    refreshFailure.config.cdnRoot = '';
+    configure(refreshFailure.root, refreshFailure.config);
+    await assert.rejects(publishAssets({ projectDir: refreshFailure.root, groups: ['font'] }), /上传已成功并核对/);
+    assert.equal(JSON.parse(fs.readFileSync(publishRecordPath(refreshFailure.root))).cdnSelection.cdnSource, 'mapping');
+    scenario = 'profiles-denied';
+    await publishAssets({ projectDir: refreshFailure.root, groups: ['images'] });
+    assert.ok(refreshed.urls.every(url => url.startsWith('https://myvideo.99.com/games/my/2026/11/novice/')));
+
+    scenario = 'bad-digest';
+    const uploadFailure = fixture(apiUrl);
+    uploadFailure.config.cdnRoot = '';
+    configure(uploadFailure.root, uploadFailure.config);
+    await assert.rejects(publishAssets({ projectDir: uploadFailure.root, groups: ['font'] }), /未提交刷新/);
+    assert.equal(JSON.parse(fs.readFileSync(publishRecordPath(uploadFailure.root))).cdnSelection, undefined, 'unverified upload cannot pin a CDN selection');
+    scenario = 'success';
+    const invalidLocal = fixture(apiUrl);
+    invalidLocal.config.cdnRoot = '';
+    invalidLocal.config.targets.font[0].source = 'missing';
+    configure(invalidLocal.root, invalidLocal.config);
+    const beforeLocal = requests.length;
+    await assert.rejects(publishAssets({ projectDir: invalidLocal.root, groups: ['font'] }), /发布源不存在/);
+    assert.equal(requests.length, beforeLocal, 'local preflight still precedes the mapping request');
+
     const { root, config } = fixture(apiUrl);
     const original = fs.readFileSync(path.join(root, 'dist/pic/中文.css'));
     const result = await publishAssets({ projectDir: root, groups: ['images', 'media', 'images'] });

@@ -94,6 +94,23 @@ test('direct build reads the same cleanKeep configuration', t => {
   assert.equal(fs.readFileSync(path.join(outputDir, 'index.html'), 'utf8'), '<main>new page</main>');
 });
 
+test('does not create directories that contain only skipped source files', t => {
+  const { root, outputDir } = fixture(t);
+  write(path.join(root, 'wwwroot/include/_head.shtml'), '<header>head</header>');
+  write(path.join(root, 'wwwroot/ssi-page.shtml'), '<!--#include virtual="/include/_head.shtml" -->');
+  write(path.join(root, 'wwwroot/assets/nested/file.bin'), 'asset');
+  const originalCwd = process.cwd();
+  try {
+    process.chdir(root);
+    build({ output: outputDir });
+  } finally {
+    process.chdir(originalCwd);
+  }
+  assert.equal(fs.existsSync(path.join(outputDir, 'include')), false);
+  assert.equal(fs.readFileSync(path.join(outputDir, 'ssi-page.html'), 'utf8'), '<header>head</header>');
+  assert.equal(fs.readFileSync(path.join(outputDir, 'assets/nested/file.bin'), 'utf8'), 'asset');
+});
+
 test('missing preserved directories and a first build are allowed', t => {
   const { root, outputDir } = fixture(t, { cleanKeep: ['missing/deep'] });
   cleanBuildOutput(root, outputDir);

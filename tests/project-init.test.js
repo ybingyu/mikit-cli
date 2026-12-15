@@ -76,7 +76,7 @@ function testCreatesPackageJsonInCurrentDirectory() {
         excludePages: ['*font*.shtml']
       },
       publish: {
-        apiUrl: '',
+        apiUrl: 'http://172.24.143.126:8051',
         remoteDir: '',
         cdnRoot: '',
         targets: {}

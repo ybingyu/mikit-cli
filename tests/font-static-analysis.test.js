@@ -137,6 +137,83 @@ function subset(root, config) {
 }
 function manifest(root,name){return fs.readFileSync(path.join(root,'dist','font','txt',name+'.txt'),'utf8');}
 
+test('Vue navigation keeps names and conditional hints through Object.assign with unknown dates', () => {
+  const dynamicBindings = new Set();
+  const result = scan('<a v-for="item in navigation" style="font-family:Arial">' +
+    '<span class="a">{{item.name}}</span><span class="b" v-if="!item.open">{{item.hint}}</span></a>', `new Vue({
+      data: { items: [{ name: '玩法', dateLabel: '3日解锁', at: Date.parse('2026-12-03') },
+                      { name: '福利', dateLabel: '4日解锁', at: Date.parse('2026-12-04') }] },
+      computed: { navigation() {
+        const next = this.items.find(item => this.now < item.at);
+        return this.items.map(item => {
+          const open = this.now >= item.at;
+          return Object.assign({}, item, { open, hint: open ? '' : (item.at === next.at ? item.dateLabel : '敬请期待') });
+        });
+      } }
+    });`, { dynamicBindings });
+  chars(result.A, '玩法福利');
+  chars(result.B, '34日解锁敬请期待');
+  assert.deepEqual(dynamicBindings, new Set(['A', 'B']));
+});
+
+test('Object.assign respects source order and unknown overrides without mutating inputs', () => {
+  const result = scan('{{merged.name}}{{merged.label}}{{merged.hidden}}<b class="b">{{source.name}}</b>',
+    'const source = { name: "原", label: "固定", hidden: "旧" };' +
+    'const merged = Object.assign({}, source, { name: "中" }, null, { name: "新", hidden: remote });');
+  chars(result.A, '新固定');
+  chars(result.B, '原');
+  assert.match(result.risks.join('\n'), /hidden/);
+});
+
+test('Object.assign does not treat a shadowed global or a mutable target as a fresh object', () => {
+  const shadowed = scan('{{Object.assign({}, {name:"错"}).name}}', 'const Object={assign(){return {name:"对"};}};');
+  chars(shadowed.A, '对');
+  const mutable = scan('{{Object.assign(target, {name:"错"}).name}}', 'const target={};');
+  chars(mutable.A, '');
+  assert.ok(mutable.risks.length);
+  const unsafe = scan('{{Object.assign({}, source).name}}', 'const source={__proto__:{name:"错"}};');
+  chars(unsafe.A, '');
+  assert.match(unsafe.risks.join('\n'), /Object\.assign/);
+});
+
+test('an unresolved v-for reports descendant fonts without rendering a fake row', () => {
+  const dynamicBindings = new Set();
+  const result = scan('<nav style="font-family:Arial"><a v-for="item in remoteItems">' +
+    '<span class="a">固定{{item.name}}</span><i v-text="item.hint"></i></a></nav>',
+    'const item={name:"外层"};', { dynamicBindings, cssFiles: [{ content: '.a{font-family:A}nav a i{font-family:B}' }] });
+  chars(result.A, '');
+  chars(result.B, '');
+  assert.deepEqual(dynamicBindings, new Set(['A', 'B']));
+  assert.match(result.risks.join('\n'), /span\.a .*remoteItems .*字体 A/);
+  assert.match(result.risks.join('\n'), /a > i .*remoteItems .*字体 B/);
+});
+
+test('a loop with lifecycle data warns about local pseudo text without collecting it', () => {
+  const result = scan('<nav style="font-family:Arial" v-for="item in items"><i></i></nav>',
+    'new Vue({data:{items:[]},mounted(){this.items=remote;}});',
+    { cssFiles: [{ content: 'nav i::before{font-family:B;content:"标题"}' }] });
+  chars(result.B, '');
+  assert.match(result.risks.join('\n'), /i::before .*item in items .*字体 B/);
+});
+
+test('known empty v-for does not report descendant risks', () => {
+  const result = scan('<nav v-for="item in []"><span class="b">{{item.name}}</span></nav>');
+  chars(result.B, '');
+  assert.deepEqual(result.risks, []);
+});
+
+test('an unresolved loop under a system font survives report filtering when all fonts are skipped', t => {
+  const root = fixture(t, {
+    'dist/index.html': '<link rel="stylesheet" href="base.css"><nav style="font-family:Arial" v-for="item in remoteItems"><b class="b">{{item.name}}</b></nav>',
+  });
+  const result = subset(root);
+  assert.equal(result.processed.length, 0);
+  assert.ok(result.report);
+  const report = fs.readFileSync(result.report, 'utf8');
+  assert.match(report, /index\.html.*b\.b.*\| B \|.*remoteItems/);
+  assert.doesNotMatch(report, /Arial/);
+});
+
 test('isolates linked scripts and CSS for each page', t=>{
   const root=fixture(t,{
     'dist/one.html':'<link rel="stylesheet" href="one.css"><b class="text">{{label}}</b><script src="one.js"></script>',

@@ -235,7 +235,7 @@ Dynamic collection is separate and supplements static results. Configure rendere
 }
 ```
 
-- `pages`: HTTP/HTTPS URLs whose rendered text supplements static HTML/CSS scanning. An empty array avoids browser startup.
+- `pages` lists HTTP/HTTPS URLs for browser collection. With `pages: []` or no `pages` field, static analysis still covers supported Vue bindings in inline and local scripts. See [Vue list coverage and verification](dynamic-fonts.md) before requesting URLs.
 - `waitFor`: optional non-empty CSS selector.
 - `wait`: non-negative delay in milliseconds after readiness.
 - `timeout`: positive page/selector timeout in milliseconds.
@@ -344,9 +344,7 @@ For example, with top-level `include: ["**/*.css", "**/*.shtml"]`, use a CSS rul
 {
   "mikit": {
     "publish": {
-      "apiUrl": "https://publish-api.example.test/",
-      "remoteDir": "department/2026/activity",
-      "cdnRoot": "https://cdn.example.test/department/2026/activity/",
+      "remoteDir": "/my/2026/11/novice",
       "targets": {
         "font": [
           { "source": "dist/font", "dest": "font" }
@@ -361,17 +359,18 @@ For example, with top-level `include: ["**/*.css", "**/*.shtml"]`, use a CSS rul
 }
 ```
 
-The addresses and directories above are placeholders. Replace them only with user-confirmed project values.
+The FTP directory above is a format example; replace it only with a user-confirmed complete activity directory. API and CDN fields are optional. When configuring publishing in an existing project, merge `"publish:assets": "mikit publish"` into `package.json` under `scripts` if that key is missing. Preserve existing scripts, including any custom `publish:assets` command. Use this single entry for all groups without creating standalone script files.
 
-- `apiUrl`: complete HTTP/HTTPS API origin. It cannot contain credentials, query parameters, fragments, or an extra API path.
-- `remoteDir`: FTP activity directory using forward slashes and relative path segments. Do not invent it from the CDN URL.
-- `cdnRoot`: complete HTTP/HTTPS CDN activity root ending in `/`. Each selected mapping appends its encoded `dest` directory to form a refresh URL.
+- `apiUrl`: optional complete HTTP/HTTPS API origin; omitted or blank uses the department default `http://172.24.143.126:8051`. It cannot contain credentials, query parameters, fragments, or an extra API path. Do not ask for it during ordinary onboarding. The service uses source IP allowlisting, without an Authorization token.
+- `remoteDir`: complete FTP activity directory using forward slashes, with an optional leading/trailing slash. Ask in business terms with an example. Do not invent it from a CDN URL or require a separate activity name, date, or base directory.
+- `cdnRoot`: optional explicit HTTP/HTTPS CDN activity root ending in `/`. An explicit root overrides saved/automatic selection. If absent or blank, the CLI reuses `config/mikit-publish.record.json > cdnSelection` for the same normalized API origin and FTP directory; otherwise it reads and validates the complete department project mapping, identifies the project from FTP prefixes and source evidence, and appends the encoded FTP directory to the mapped CDN base URL. Each selected mapping then appends its encoded `dest` directory to form a refresh URL. See [the publishing reference](asset-publishing.md) for read-only configuration and conflict handling.
+- CDN mapping read/validation failures and conflicting project identities stop before upload. A valid mapping without a project match uses the public `https://wjdown.99.com/games/` base with an explicit warning. CDN selection is saved only after upload verification, even when refresh later fails; subsequent mapping changes never silently change a saved activity. Changing API/FTP directory requires a new selection. Publishing does not rewrite `package.json`.
 - `targets`: non-empty named groups. Running `mikit publish` selects every configured group; `mikit publish font images` selects only those groups and removes duplicate group names.
 - Each group is a non-empty array of `{ source, dest }` mappings. `source` is a project-relative existing directory inside the project; Windows absolute and drive-relative paths, the project root, protected paths, symbolic links, and junctions are rejected. `dest` is a non-empty forward-slash relative directory.
 - A group may contain several mappings. Their remote file and directory trees must not collide, including case-only or Unicode-normalization-equivalent paths.
 - A publish is limited to 100 MiB per file, 500 MiB and at most 1000 files in total, 5000 scanned entries, fewer than 200 MB for the multipart request, and at most 20 distinct refresh directories. Split work into groups when needed.
 
-`mikit init` creates an empty `publish` block and `publish:assets` script. Empty placeholders do not mean publishing is configured. Configuration alone does not authorize an upload or refresh submission. Read [Asset publishing and CDN refresh](asset-publishing.md) before executing or troubleshooting a publish.
+`mikit init` creates a `publish` block with the department API default and blank activity directory/CDN root/targets, plus the existing `publish:assets` script. Fill the complete activity directory and selected resource mappings before use. Configuration alone does not authorize an upload or refresh submission. Read [Asset publishing and CDN refresh](asset-publishing.md) before executing or troubleshooting a publish.
 
 ## SVN CSS Synchronization
 
