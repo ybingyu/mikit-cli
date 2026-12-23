@@ -451,6 +451,8 @@ mikit font --font-page "**/*.html" --font-manifest "font-manifests"
 - 静态扫描会收集模板中直接写出的文字，包括 `v-if`、`v-else-if`、`v-else`、`v-show`、隐藏面板、未打开弹窗和 `<template>` 中的各状态文字。
 - Vue 的 `{{ ... }}`、`v-text`、`v-html`、部分绑定属性及 `v-for` 会尝试从构建后页面的内联脚本和本地脚本中静态求出可见文字（包括已知条件分支），不把变量名直接当作字符。静态扫描不会运行整段页面脚本。
 - 例如导航用 `v-for="item in navigation"` 显示 `{{ item.name }}` 和 `{{ item.hint }}`。如果 Vue 计算属性用 `map()` 和 `Object.assign({}, item, { isOpen, hint })` 合并普通对象，即使开放时间暂时无法确定，Mikit 仍可提取原数组中的固定名称和能解析出的提示文案，例如“3日解锁”和“敬请期待”。后面的同名字段会覆盖前面的值。只有以新建对象字面量为目标的合并支持这种静态提取。
+- **点击或悬停后才显示的 Vue 弹窗**也可以静态提取。只要能从本地脚本或内联脚本确定 `v-for` 列表内容，并能追踪列表项如何赋给 Vue `data` 中的字段，就无需配置 `pages`。例如 `v-for="item in items"` 配合 `@click="detail = item"`，弹窗使用 `{{ detail.name }}` 时，Mikit 会按弹窗文字匹配的字体收集各项名称，未展示的字段不会一起收录。
+- 也支持通过简单方法赋值，例如 `@click.prevent="open(item, $event.currentTarget)"` 调用 `open(row, trigger) { this.detail = row; }`。Mikit 不会实际触发事件。若文案来自接口、异步回调或复杂逻辑，请核对报告中的“动态文字风险”和字符清单。能通过 URL 直接展示的状态可加入 `pages`，其余已知漏字可按字体族填入 `familyExtraText`。
 - 如果 `v-for` 无法解析出任何循环项，Mikit 会检查循环模板中使用本地字体的文字、子元素和伪元素，在报告的“动态文字风险”中标出对应位置。此时不会假设存在一条数据来采集文字。已确定为空的数组不会触发这项提示。
 - `::before`、`::after` 的 `content` 文字也会提取，包括没有普通文本的空元素；按伪元素实际匹配的字体族、字重和样式归类。支持 CSS 字符串、转义、文字片段拼接、`attr()`（含字符串默认值）以及可解析的 `var()` 自定义属性、别名和继承。
 - `content: attr(data-label, "默认")` 会读取宿主的 `data-label`；HTML 属性名不区分大小写。可静态求值的 Vue 属性绑定会收集已知分支，包括普通属性被移除后显示的默认文字；属性值为空字符串时不使用默认文字。继承的自定义属性中包含 `attr()` 时，读取定义该变量的元素属性。
@@ -1006,7 +1008,7 @@ pyftsubset --help
 检查以下项目：
 
 - 命令包含 `--minfont`，或使用的是独立命令 `mikit font`。
-- URL 写在 `package.json > mikit.font.pages`，而不是写进 `--font-page`。
+- Vue 弹窗使用固定列表时，先核对事件赋值和弹窗显示的字段。若需浏览器采集，请将能直接展示目标状态的 URL 写入 `package.json > mikit.font.pages`，`--font-page` 仅用于指定静态页面。
 - 本地服务已启动，URL 能在 Chrome/Edge 中访问。
 - 页面需要的状态 URL 已逐个列出；Mikit 不自动猜参数或点击按钮。
 - 如果数据异步渲染，配置正确的 `waitFor` 和足够的 `wait`。
